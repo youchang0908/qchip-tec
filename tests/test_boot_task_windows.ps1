@@ -78,13 +78,35 @@ public static class Probe {
         $definition.Settings.DisallowStartIfOnBatteries -or $definition.Settings.StopIfGoingOnBatteries) {
         throw 'Unexpected boot trigger, execution limit or account settings.'
     }
-    $null = $registeredTask.Run($null)
-    $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    if (!(Get-Service -Name Schedule | Where-Object Status -eq 'Running')) {
+        throw 'Windows Task Scheduler service is not running.'
+    }
+    $history = 'Microsoft-Windows-TaskScheduler/Operational'
+    & wevtutil sl $history /e:true
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot enable scheduler history in the disposable runner.' }
+    $started = Get-Date
+    # Use the supported management entry point (no COM optional argument marshaling).
+    & schtasks.exe /run /tn ("\" + $cleanupTaskName)
+    if ($LASTEXITCODE -ne 0) { throw 'Windows rejected the request to run the fixture task.' }
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
     do {
         Start-Sleep -Milliseconds 250
         $registeredTask = $scheduler.GetFolder('\').GetTask($cleanupTaskName)
     } while ((!(Test-Path -LiteralPath $proofPath) -or $registeredTask.State -eq 4) -and [DateTime]::UtcNow -lt $deadline)
-    if (!(Test-Path -LiteralPath $proofPath)) { throw ('No marker. Scheduler result: ' + $registeredTask.LastTaskResult) }
+    if (!(Test-Path -LiteralPath $proofPath)) {
+        $taskEvents = Get-WinEvent -FilterHashtable @{LogName=$history;StartTime=$started.AddSeconds(-5)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ToXml().Contains($cleanupTaskName) }
+        foreach ($entry in $taskEvents) { Write-Host "[scheduler $($entry.Id)] $($entry.Message)" }
+        $batchEvents = Get-WinEvent -FilterHashtable @{LogName='Security';Id=4625;StartTime=$started.AddSeconds(-5)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ToXml().Contains($testUser) }
+        foreach ($entry in $batchEvents) {
+            $eventXml = [xml]$entry.ToXml()
+            $details = $eventXml.Event.EventData.Data | Where-Object { $_.Name -in 'Status','SubStatus','LogonType' }
+            foreach ($detail in $details) { Write-Host "[Windows logon] $($detail.Name) $($detail.'#text')" }
+        }
+        throw ('No marker. Scheduler state: ' + $registeredTask.State + ', result: ' + $registeredTask.LastTaskResult +
+               ', last run: ' + $registeredTask.LastRunTime + ', DemandStart: ' + $definition.Settings.AllowDemandStart)
+    }
     $proof = Get-Content -LiteralPath $proofPath
     if ($registeredTask.LastTaskResult -ne 0 -or $proof.Count -ne 3 -or
         $proof[0] -ne $testSid -or $proof[1] -ne '0' -or $proof[2] -ne 'False') {

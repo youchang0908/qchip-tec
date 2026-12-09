@@ -71,6 +71,10 @@ $def.RegistrationInfo.Description = 'Qchip TEC: resume acquisition before Window
 $def.Principal.UserId = $user
 $def.Principal.LogonType = 1
 $def.Principal.RunLevel = 0
+$def.Settings.Enabled = $true
+$def.Settings.AllowDemandStart = $true
+$def.Settings.RunOnlyIfIdle = $false
+$def.Settings.RunOnlyIfNetworkAvailable = $false
 $def.Settings.MultipleInstances = 2
 $def.Settings.ExecutionTimeLimit = 'PT0S'
 $def.Settings.StartWhenAvailable = $true
@@ -86,7 +90,33 @@ $cred = Get-Credential -UserName $user -Message 'Qchip TEC: enter this Windows a
 if ($null -eq $cred) { exit 2 }
 $acl = 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;' + $sid + ')'
 try {
-    $null = $f.RegisterTaskDefinition($name, $def, 6, $user, $cred.GetNetworkCredential().Password, 1, $acl)
+    $registered = $f.RegisterTaskDefinition($name, $def, 6, $user, $cred.GetNetworkCredential().Password, 1, $acl)
+    # Registration may succeed with SCHED_S_BATCH_LOGON_PROBLEM. Verify the
+    # actual logon type now, so a policy denial is reported before the next boot.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class QchipBatchLogon {
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern bool LogonUser(string user, string domain, IntPtr password, int kind, int provider, out IntPtr token);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+}
+'@
+    $parts = $user -split '\\\\', 2
+    $account = $parts[-1]
+    $domain = if ($parts.Count -eq 2) { $parts[0] } else { $null }
+    $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($cred.Password)
+    $token = [IntPtr]::Zero
+    try {
+        if (!([QchipBatchLogon]::LogonUser($account,$domain,$passwordPtr,4,0,[ref]$token))) {
+            $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            $f.DeleteTask($name,0)
+            throw "Task Scheduler batch logon unavailable (Windows error $winError)."
+        }
+    } finally {
+        if ($token -ne [IntPtr]::Zero) { $null = [QchipBatchLogon]::CloseHandle($token) }
+        [Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($passwordPtr)
+    }
 } finally { $cred = $null }
 """
 

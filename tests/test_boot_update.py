@@ -91,6 +91,15 @@ class BootUpdateTests(unittest.TestCase):
         self.assertEqual(apply.call_args.args[0]['manifest'],self.manifest)
         self.assertEqual(relaunch.call_args.args[0], [str(self.exe),'--device','simulation','--port','28774','--data-dir',str(root)])
 
+    def test_helper_exits_quietly_if_owner_did_not_confirm(self):
+        path = self.stage.parent / 'boot-plan.json'
+        path.write_text('{}')
+        with patch('update_helper.time.monotonic', side_effect=[0, 31]), \
+             patch('update_helper.apply') as apply, patch('update_helper.subprocess.Popen') as relaunch:
+            self.assertEqual(apply_main([str(path)]), 1)
+        apply.assert_not_called()
+        relaunch.assert_not_called()
+
     def test_foreign_install_and_changed_staged_file_cannot_arm_helper(self):
         descriptor = dict(image=str(self.exe),profile=str(self.layout.base),manifest=self.manifest,
                           stage=self.stage.parent.name,pids=[123,456])

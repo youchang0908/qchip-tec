@@ -2,8 +2,8 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowDownToLine} from 'lucide-react';
-import {COLORS} from './components.jsx';
-import {CHANNELS,METRICS,TABLE_COLUMNS,makeRange,isoInput,axisClock,fmt,stamp,nearestPoint,tableCell} from './log_model.js';
+import {COLORS, ToggleSwitch} from './components.jsx';
+import {CHANNELS,METRICS,TABLE_COLUMNS,makeRange,isoInput,axisClock,fmt,stamp,nearestPoint,tableCell,convertedResistanceSeries,hasThermistorCoefficients} from './log_model.js';
 import {TableColumnPicker,useTableColumns} from './log_columns.jsx';
 import {DateTimeField} from './datetime.jsx';
 
@@ -12,12 +12,13 @@ export function LogSeriesChart({data,range,metric,loading,error}){
   const [hover,setHover]=useState(null);
   const plotRef=useRef(null),[plotWidth,setPlotWidth]=useState(960);
   useEffect(()=>{const observer=new ResizeObserver(entries=>setPlotWidth(Math.max(300,entries[0].contentRect.width)));observer.observe(plotRef.current);return()=>observer.disconnect();},[]);
-  const {label,unit}=METRICS[metric];
+  const converted=metric==='converted_temperature_c';
+  const {label,unit}=converted?{label:'换算温度',unit:'°C'}:METRICS[metric];
   const series=data?.series||{};
   const all=Object.values(series).flat(2);
   const values=all.map(p=>p[metric]).filter(Number.isFinite);
   const minimum=values.length?Math.min(...values):0,maximum=values.length?Math.max(...values):1;
-  const pad=Math.max((maximum-minimum)*.12,metric==='temperature_c'?.015:.008);
+  const pad=Math.max((maximum-minimum)*.12,metric==='resistance_kohm'?.008:.015);
   const lo=minimum-pad,hi=maximum+pad;
   const width=plotWidth,height=width<500?320:420,left=width<500?56:76,right=18,top=30,bottom=48;
   const x=t=>left+(t-range.start)/(range.end-range.start)*(width-left-right);
@@ -37,12 +38,12 @@ export function LogSeriesChart({data,range,metric,loading,error}){
       </g>))}
       {nearest&&<g><line x1={x(nearest.point.ts_ms)} x2={x(nearest.point.ts_ms)} y1={top} y2={height-bottom} className="hover-line"/><circle cx={x(nearest.point.ts_ms)} cy={y(nearest.point[metric])} r="4" fill={COLORS[nearest.channel-1]}/></g>}
     </svg>
-    {error?<div className="plot-empty" role="alert">{error}</div>:!all.length&&!loading?<div className="plot-empty">这个时间范围没有有效采样点</div>:null}
-    <div className="plot-caption" aria-live="polite">{nearest?<><span className="mono">{stamp(nearest.point.ts_ms)} UTC+8</span><span>CH{nearest.channel} · {fmt(nearest.point[metric])} {unit}</span></>:<><span>横轴 UTC+8 · 暂停 / 缺测留断点</span><span>{loading?'正在读取…':`${data?.raw_count?.toLocaleString()||0} 条记录 · 保留峰谷`}</span></>}</div>
+    {error?<div className="plot-empty" role="alert">{error}</div>:!all.length&&!loading?<div className="plot-empty">{converted?'这个时间范围没有可按当前校准换算的电阻读数':'这个时间范围没有有效采样点'}</div>:null}
+    <div className="plot-caption" aria-live="polite">{nearest?<><span className="mono">{stamp(nearest.point.ts_ms)} UTC+8</span><span>CH{nearest.channel} · {fmt(nearest.point[metric],converted?3:4)} {unit}</span></>:<><span>横轴 UTC+8 · 暂停 / 缺测留断点</span><span>{loading?'正在读取…':`${data?.raw_count?.toLocaleString()||0} 条记录 · 保留峰谷`}</span></>}</div>
   </div>;
 }
 
-export function LogPage({transport,serverMs,channelIds=CHANNELS,storageSlot=null,retentionHours=null,refreshKey=0}){
+export function LogPage({transport,serverMs,channelIds=CHANNELS,storageSlot=null,retentionHours=null,refreshKey=0,thermistorCoefficients=null}){
   const available=channelIds.filter((id,i,all)=>Number.isInteger(id)&&id>=1&&id<=4&&all.indexOf(id)===i);
   const availableKey=available.join(',');
   const [preset,setPreset]=useState('10');
@@ -51,6 +52,7 @@ export function LogPage({transport,serverMs,channelIds=CHANNELS,storageSlot=null
   const [end,setEnd]=useState(isoInput(Math.trunc(serverMs)+1));
   const [customRange,setCustomRange]=useState(null);
   const [metric,setMetric]=useState('temperature_c');
+  const [convertResistance,setConvertResistance]=useState(false);
   const [chosenChannels,setChannels]=useState(available);
   const [chosenTableChannel,setTableChannel]=useState(available[0]??1);
   const channels=available.filter(id=>chosenChannels.includes(id));
@@ -76,6 +78,12 @@ export function LogPage({transport,serverMs,channelIds=CHANNELS,storageSlot=null
     ]).then(([chart,table])=>{if(controller.signal.aborted)return;if([chart,table].some(result=>result.start_ms!==range.start||result.end_ms!==range.end))throw Error('图表与表格返回的时间范围不一致');setData({chart,table});}).catch(e=>{if(!controller.signal.aborted&&e.name!=='AbortError')setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[transport,range.start,range.end,metric,channelKey,tableChannel,page,availableKey,refreshKey]);
+  // Live snapshots can deliver equivalent coefficient objects many times per second.
+  const calibrationKey=JSON.stringify(thermistorCoefficients??{});
+  const calibration=useMemo(()=>JSON.parse(calibrationKey),[calibrationKey]);
+  const canConvert=selectedChannels.length>0 && selectedChannels.every(id=>hasThermistorCoefficients(calibration[id]));
+  const converted=metric==='resistance_kohm' && convertResistance && canConvert;
+  const chart=useMemo(()=>converted?convertedResistanceSeries(data?.chart,calibration):data?.chart,[converted,data,calibration]);
   const total=data?.table.total||0,pages=Math.max(1,Math.ceil(total/50));
   const changePreset=value=>{
     setAnchor(Math.trunc(serverMs)+1);setPage(0);setPreset(value);setFormError('');
@@ -96,8 +104,13 @@ export function LogPage({transport,serverMs,channelIds=CHANNELS,storageSlot=null
     <div className="log-layout">
       <section className="log-chart-panel" aria-label="多通道曲线">
         <div className="log-panel-heading"><h2>历史曲线</h2><div className="metric-switch" role="group" aria-label="曲线量">{Object.entries(METRICS).map(([key,value])=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>{value.label} <span>{value.unit}</span></button>)}</div></div>
-        <fieldset className="curve-channels"><legend>图表通道</legend>{available.map(ch=><label key={ch} style={{'--channel-color':COLORS[ch-1]}}><input type="checkbox" checked={selectedChannels.includes(ch)} disabled={selectedChannels.length===1&&selectedChannels[0]===ch} onChange={()=>setChannels(()=>selectedChannels.includes(ch)?selectedChannels.filter(v=>v!==ch):[...selectedChannels,ch].sort())}/><i/>CH{ch}</label>)}</fieldset>
-        <LogSeriesChart data={data?.chart} range={range} metric={metric} loading={loading} error={error}/>
+        <div className="curve-options"><fieldset className="curve-channels"><legend>图表通道</legend>{available.map(ch=><label key={ch} style={{'--channel-color':COLORS[ch-1]}}><input type="checkbox" checked={selectedChannels.includes(ch)} disabled={selectedChannels.length===1&&selectedChannels[0]===ch} onChange={()=>setChannels(()=>selectedChannels.includes(ch)?selectedChannels.filter(v=>v!==ch):[...selectedChannels,ch].sort())}/><i/>CH{ch}</label>)}</fieldset>
+          {metric==='resistance_kohm'&&<div className="log-conversion">
+            <div><label htmlFor="log-convert-resistance">换算成温度</label><ToggleSwitch id="log-convert-resistance" label="换算成温度" checked={converted} disabled={!canConvert} onChange={setConvertResistance}/></div>
+            {(!canConvert||converted)&&<small>{canConvert?'按设备最近读取的校准系数':'所选通道缺少校准系数'}</small>}
+          </div>}
+        </div>
+        <LogSeriesChart data={chart} range={range} metric={converted?'converted_temperature_c':metric} loading={loading} error={error}/>
       </section>
       <section className="log-table-panel" aria-label="原始记录">
         <div className="log-panel-heading"><div><h2>原始记录</h2><span className="section-note">单通道 · 每页 50 条</span></div><label className="table-channel"><span className="sr-only">表格通道</span><select aria-label="表格通道" value={tableChannel} onChange={e=>{setTableChannel(Number(e.target.value));setPage(0);}}>{available.map(ch=><option key={ch} value={ch}>CH{ch}</option>)}</select></label></div>

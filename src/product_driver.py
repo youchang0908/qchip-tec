@@ -13,15 +13,17 @@ class ProductArroyo(ArroyoLocal):
         reading=super().read_channel(channel,full=full)
         # Preserve the completion time of the T/R/I/V group for raw logs.
         reading['read_complete_monotonic_ns']=time.monotonic_ns()
-        if self.is_5240 and self.resistance_reading_mode:
+        if self.is_5240 and (self.resistance_reading_mode or self.history_thermometry):
             now = time.monotonic()
             if now >= self.constants_due:
                 self.thermistor_constants = self._read_thermistor_constants()
-                self.constants_due = now + (2 if self.thermistor_constants else 30)
+                self.constants_due = now + (2 if self.resistance_reading_mode and self.thermistor_constants else 30)
             temperature = self._resistance_temperature(reading['resistance'])
             # The 5240 returns T to 0.01 °C. Gross disagreement between the
             # two consecutive reads can indicate a sensor change or stale calibration.
-            if temperature is not None and abs(temperature - reading['temperature']) <= 0.1:
+            matched = temperature is not None and abs(temperature - reading['temperature']) <= 0.1
+            self.verified_constants = self.thermistor_constants if matched else None
+            if self.resistance_reading_mode and matched:
                 reading['instrument_temperature'] = reading['temperature']
                 reading['temperature'] = round(temperature, 3)
                 reading['temperature_from_resistance'] = True
@@ -35,6 +37,9 @@ class ProductArroyo(ArroyoLocal):
         self.channel_ids = []
         self.writable_channels = frozenset()
         self.is_5240 = False
+        self.identity_readback = None
+        self.history_thermometry = False
+        self.verified_constants = None
         self.resistance_reading_mode = True
         self.thermistor_constants = None
         self.constants_due = 0
@@ -106,11 +111,14 @@ class ProductArroyo(ArroyoLocal):
         self.writable_channels = frozenset()
         self.initial_channel = None
         self.is_5240 = False
+        self.verified_constants = None
+        self.identity_readback = None
         self.thermistor_constants = None
         self.constants_due = 0
         try:
             self._open_transport(resource)
-            metadata = discover(self.query('*IDN?'), self.query('EQUIPment?'))
+            self.identity_readback = self.query('*IDN?')
+            metadata = discover(self.identity_readback, self.query('EQUIPment?'))
             self.is_5240 = metadata['model'].split('-')[0] == 'Arroyo 5240'
             self.channel_ids = metadata['channel_ids']
             self.writable_channels = frozenset(self.channel_ids)

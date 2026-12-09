@@ -28,7 +28,7 @@ export function PowerMetric({current, voltage, detail=false}) {
   return <Metric label={detail?'电功率 P':'P'} value={power.value} suffix={power.unit}/>;
 }
 
-export function Spark({samples, channel, acquisitionPaused=false, overclockChannel=null, fromResistance=false}) {
+export function Spark({samples, channel, acquisitionPaused=false, overclockChannel=null}) {
   const points=samples.filter(s=>s.sampled_channels.includes(channel)&&Number.isFinite(s.channels[channel-1].temperature)).slice(-100);
   const values=points.map(s=>s.channels[channel-1].temperature);
   const lo=Math.min(...values)-.001,hi=Math.max(...values)+.001;
@@ -36,7 +36,6 @@ export function Spark({samples, channel, acquisitionPaused=false, overclockChann
   const path=points.map((s,i)=>`${sampleBreak(points[i-1],s)?'M':'L'}${(s.t-start)/span*210} ${38-(values[i]-lo)/(hi-lo)*32}`).join(' ');
   return <div className={`spark-area ${acquisitionPaused?'acquisition-paused':''}`}>
     <svg className="spark" viewBox="0 0 210 44" aria-hidden="true"><path d="M0 38H210" className="spark-baseline"/><path className="measurement-trace" fill="none" stroke={COLORS[channel-1]} strokeWidth="1.5" d={path}/></svg>
-    {fromResistance&&<small className="resistance-reading-caption">Resistence Reading Mode</small>}
     {acquisitionPaused&&<div className="acquisition-pause-label"><strong>PAUSED</strong><small>通道{overclockChannel}超频中</small></div>}
   </div>;
 }
@@ -72,7 +71,7 @@ export function ChannelCard({channel:c, samples, connected, open, send, busy, ac
     <div className="channel-card-top"><h2><span className="channel-dot" style={{background:COLORS[c.id-1]}}/>CH {c.id}</h2><button className="channel-open" aria-label={`查看 CH${c.id} 通道详情`} title={`查看 CH${c.id} 通道详情`} onClick={()=>open(c.id)}><ArrowUpRight size={23}/></button></div>
     <div className="temperature-row"><div className="temperature">{fmt(c.temperature)}<span>°C</span></div><Status on={c.output} current={c.current} disconnected={!connected||(!acquisitionState.paused&&acquisitionState.stale)} last={acquisitionState.paused}/></div>
     {(acquisitionState.paused||acquisitionState.stale)&&<span className="last-reading">最后读数 · {clock(acquisitionState.last)}</span>}
-    <Spark samples={samples} channel={c.id} fromResistance={c.temperature_from_resistance} acquisitionPaused={acquisitionState.paused} overclockChannel={overclockChannel}/>
+    <Spark samples={samples} channel={c.id} acquisitionPaused={acquisitionState.paused} overclockChannel={overclockChannel}/>
     <div className="card-readings"><Metric label="R" value={fmt(c.resistance)} suffix="kΩ"/><PowerMetric current={c.current} voltage={c.voltage}/><Metric label="I" value={fmt(c.current,3)} suffix="A"/><Metric label="V" value={fmt(c.voltage,3)} suffix="V"/></div>
     <SetpointForm compact channel={c} disabled={!c.writable || !connected || busy} send={send}/>
   </article>;
@@ -145,6 +144,7 @@ export function CurvePanel({samples, selected, connected, serverTime, settings, 
   const [relative,setRelative]=useState(false);
   const frozen=useRef([]);
   const data=(paused?frozen.current:samples).filter(s=>s.sampled_channels.includes(selected)&&Number.isFinite(s.channels[selected-1].temperature));
+  const fromResistance=data.at(-1)?.channels[selected-1].temperature_from_resistance === true;
   const filtered=data.filter(s=>s.t>=(data.at(-1)?.t||0)-seconds).map(s=>s.channels[selected-1].temperature);
   const mean=filtered.reduce((a,b)=>a+b,0)/(filtered.length||1);
   const sigma=Math.sqrt(filtered.reduce((a,b)=>a+(b-mean)**2,0)/(filtered.length||1))*1000;
@@ -160,7 +160,12 @@ export function CurvePanel({samples, selected, connected, serverTime, settings, 
       </div>
     </div>
     <TemperatureChart samples={data} channel={selected} seconds={seconds} paused={paused} connected={connected} smooth={settings.smooth_plot} serverTime={serverTime} acquisitionPaused={acquisitionPaused} overclockChannel={overclockChannel} mode={relative?'relative':'absolute'}/>
-    <div className="chart-stats"><span>σT <strong>{fmt(filtered.length?sigma:NaN,2)}</strong> mK</span><span>峰峰值 <strong>{fmt(pp,2)}</strong> mK</span><span className={`plot-status ${connected&&!paused&&!acquisitionPaused?'running':''}`} role="status" title={acquisitionPaused?'本机已暂停该通道采样，TEC输出状态未改变':paused?'曲线显示已暂停；后台采集继续':connected?'曲线正在更新':'采样数据未更新'}><i/>{acquisitionPaused?'PAUSED':connected&&!paused?'sampling':'stopped'}</span></div>
+    <div className="chart-stats">
+      <span>σT <strong>{fmt(filtered.length?sigma:NaN,2)}</strong> mK</span>
+      <span>峰峰值 <strong>{fmt(pp,2)}</strong> mK</span>
+      {fromResistance&&<small className="resistance-reading-caption">Resistence Reading Mode</small>}
+      <span className={`plot-status ${connected&&!paused&&!acquisitionPaused?'running':''}`} role="status" title={acquisitionPaused?'本机已暂停该通道采样，TEC输出状态未改变':paused?'曲线显示已暂停；后台采集继续':connected?'曲线正在更新':'采样数据未更新'}><i/>{acquisitionPaused?'PAUSED':connected&&!paused?'sampling':'stopped'}</span>
+    </div>
     {recordingContent}
   </section>;
 }

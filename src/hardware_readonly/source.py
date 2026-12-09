@@ -8,6 +8,7 @@ import json
 import math
 import threading
 import time
+from history_calibration import valid_coefficients
 import urllib.request
 from device_name import validate_device_name
 from collections import deque
@@ -141,6 +142,9 @@ class SourceCache:
                 points.append(point)
         projection = {k: copy.deepcopy(raw.get(k)) for k in ('stream', 'seq', 'connected', 'connection_state',
                       'server_time', 'last_sample_at', 'channel_sample_hz', 'rate_status')}
+        calibration = raw.get('thermistor_coefficients')
+        if isinstance(calibration,dict) and ids in ([1], []) and valid_coefficients(calibration.get('1')):
+            projection['thermistor_coefficients'] = {'1': list(calibration['1'])}
         projection['channels'] = cleaned
         projection['channel_count']=len(ids)
         if 'device_name' in raw:

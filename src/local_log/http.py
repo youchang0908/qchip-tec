@@ -46,7 +46,10 @@ def handle(handler):
         if handler.command!='GET':raise ValueError('Unsupported method')
         args=parse_qs(parsed.query,strict_parsing=True) if parsed.query else {}
         if route=='state':
-            handler.send(log.state(model.channel_ids));return True
+            state = log.state(model.channel_ids)
+            with model.lock:
+                state['thermistor_coefficients'] = model.history_calibration.channels()
+            handler.send(state);return True
         if log.store is None and not log.open():raise ValueError(log.error or 'Local database unavailable')
         if not log.store:raise ValueError('Local database unavailable')
         if route=='bounds':

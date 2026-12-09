@@ -439,6 +439,8 @@ class RemoteController:
             raw=self.model.snapshot(after)
             frame={k:raw.get(k) for k in ('stream','seq','simulation','server_time','last_sample_at',
                 'connection_state','overview_hz','channel_sample_hz','rate_status')}
+            if raw.get('thermistor_coefficients'):
+                frame['thermistor_coefficients']=copy.deepcopy(raw['thermistor_coefficients'])
             frame['channels']=[project_channel(c, CHANNEL_FIELDS) for c in raw['channels']]
             frame['samples']=[{**{k:copy.deepcopy(s[k]) for k in ('seq','t','sampled_channels')},
                 'channels':[project_channel(c, SAMPLE_CHANNEL_FIELDS) for c in s['channels']]}

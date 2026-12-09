@@ -1,4 +1,4 @@
-"""Windows launcher. No automatic instrument connection or parameter writes."""
+"""Windows launcher for interactive acquisition and opt-in pre-login recovery."""
 import argparse
 import ctypes
 import json
@@ -41,6 +41,10 @@ def existing_service(url, device):
         raise RuntimeError('已有旧版本服务运行，请正常退出旧版后再启动新版本。')
     if info.get('simulation') != (device == 'simulation'):
         raise RuntimeError('已有另一模式的 Qchip 服务运行。请先退出该服务再切换模式。')
+    from profile_paths import current, profile_id
+    layout = current()
+    if layout and info.get('desktop_profile_id') and info['desktop_profile_id'] != profile_id(layout.base):
+        raise RuntimeError('已有另一数据目录的 TEC 服务运行。')
     if info.get('version') != VERSION or info.get('acquisition') != 'channels.v2':
         raise RuntimeError('已有不同版本服务运行，请正常退出旧版后再启动新版本。')
     return True
@@ -93,24 +97,48 @@ class LocalService:
             logging.info('Attached to existing %s service; its lifetime remains independent', self.args.device)
             return
         try:
-            model = ProductModel(recording_dir=self.args.layout.csv,
-                settings_path=self.args.data_dir/'.runtime/settings.json',
-                simulation=self.args.device=='simulation',sim_channels=self.args.sim_channels,
-                local_log_root=self.args.layout.history)
-            self.server = make_server(self.args.port, sim=model, data_dir=self.args.data_dir, device=self.args.device)
+            # Bind first: a GUI logging in during boot must attach without
+            # opening the other process's database or its serial connection.
+            self.server = make_server(self.args.port, data_dir=self.args.data_dir, device=self.args.device,
+                model_factory=lambda: ProductModel(recording_dir=self.args.layout.csv,
+                    settings_path=self.args.data_dir/'.runtime/settings.json',
+                    simulation=self.args.device=='simulation', sim_channels=self.args.sim_channels,
+                    local_log_root=self.args.layout.history))
+            from profile_paths import profile_id
+            self.server.desktop_profile_id = profile_id(self.args.layout.base)
             from updates import Updates
             cache=self.args.layout.updates
             self.server.updates=Updates(cache,install=self.install_update if getattr(sys,'frozen',False) and not self.args.headless else None)
+            if getattr(self.args, 'boot_service', False) and getattr(sys, 'frozen', False):
+                from boot_update import BootUpdateOwner
+                self.server.boot_update = BootUpdateOwner(self)
         except OSError:
             for _ in range(20):
                 if existing_service(self.url, self.args.device):
                     return
                 time.sleep(.1)
             raise
+        if self.args.device == 'arroyo' or getattr(self.args, 'boot_service', False):
+            try:
+                self.server.sim.resume_saved_connection()
+            except (ValueError, OSError):
+                logging.exception('Could not restore the saved connection; manual connection remains available')
         self.worker = threading.Thread(target=self.server.sim.run, name='TEC executor', daemon=True)
         self.worker.start()
         threading.Thread(target=self._serve, name='Local HTTP service', daemon=True).start()
-        logging.info('Started %s service on port %s; no automatic COM connection', self.args.device, self.args.port)
+        logging.info('Started %s service on port %s', self.args.device, self.args.port)
+        if getattr(sys, 'frozen', False) and self.args.device == 'arroyo' and (not self.args.headless or self.args.boot_service):
+            # Only the actual source owner supervises its broker. A slow,
+            # offline or unpaired cloud connection cannot delay local sampling.
+            from bridge_settings.supervisor import BrokerSupervisor
+            try:
+                ensure_broker()
+            except (RuntimeError, OSError):
+                logging.exception('Broker unavailable at startup; local acquisition continues')
+            supervisor = BrokerSupervisor(self.args.layout.bridge, lambda: ensure_broker(supervisor.stop), broker_probe)
+            self.args._broker_supervisor = supervisor
+            supervisor.start()
+
 
     def _serve(self):
         try:
@@ -170,17 +198,12 @@ class LocalService:
 
 
 def run(args):
-    supervisor=None
-    if getattr(sys,'frozen',False) and args.device=='arroyo' and not args.headless:
-        ensure_broker()
-        from bridge_settings.supervisor import BrokerSupervisor
-        directory=args.layout.bridge
-        supervisor=BrokerSupervisor(directory,lambda:ensure_broker(supervisor.stop),broker_probe)
-        args._broker_supervisor=supervisor
-        supervisor.start()
-    try:return run_service(args)
+    try:
+        return run_service(args)
     finally:
-        if supervisor:supervisor.close()
+        supervisor = getattr(args, '_broker_supervisor', None)
+        if supervisor:
+            supervisor.close()
 
 
 def run_service(args):
@@ -241,9 +264,12 @@ def main():
     parser.add_argument('--data-dir', type=Path)
     parser.add_argument('--sim-channels',type=int,choices=(1,4),default=4)
     parser.add_argument('--hidden', '--no-browser', dest='hidden', action='store_true', help='Start with the desktop window hidden in the tray')
+    parser.add_argument('--boot-service', action='store_true', help='Start acquisition before Windows sign-in')
     parser.add_argument('--headless', action='store_true', help='No tray; for automated smoke tests')
     parser.add_argument('--diagnostics', type=Path, help='Write bundle/VISA diagnostics without opening an instrument')
     args = parser.parse_args()
+    if args.boot_service:
+        args.headless = True
     args.port=args.port or (28774 if args.device=='simulation' else 8765)
     if args.device=='simulation':
         if args.data_dir is None or args.port not in range(28774,28780):
@@ -253,6 +279,10 @@ def main():
     try:
         from profile_paths import configure
         args.layout=configure(args.data_dir)
+        if args.boot_service:
+            from boot_task import preference
+            if not preference(args.layout.base)['enabled']:
+                return 0
         args.data_dir=args.layout.native
         if not 1 <= args.port <= 65535:
             raise ValueError('端口应在 1–65535 之间')

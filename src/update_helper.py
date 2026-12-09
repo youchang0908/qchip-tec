@@ -127,6 +127,17 @@ def report_failure(message):
 def main(argv):
     if len(argv)!=1:raise ValueError('Update plan required')
     plan_path=regular_path(argv[0])
+    if plan_path.name == 'boot-plan.json':
+        # Both the approved boot owner and the user's desktop must be ready
+        # before normal in-place replacement can proceed.
+        ack = plan_path.parent / 'boot-committed'
+        deadline = time.monotonic() + 30
+        while not ack.is_file():
+            if time.monotonic() >= deadline:
+                return 1
+            time.sleep(.15)
+        if ack.read_text(encoding='ascii') != plan_path.parent.name:
+            return 1
     if plan_path.stat().st_size>128*1024:raise ValueError('Update plan too large')
     plan=json.loads(plan_path.read_text(encoding='utf-8'))
     try:

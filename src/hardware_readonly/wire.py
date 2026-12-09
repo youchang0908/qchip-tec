@@ -134,6 +134,8 @@ class Wire:
         samples = remaining[:350]
         frame = {k: copy.deepcopy(raw.get(k)) for k in ('connected', 'stream', 'channels', 'server_time',
                  'last_sample_at', 'channel_sample_hz', 'rate_status','channel_count','device','logging')}
+        if raw.get('thermistor_coefficients'):
+            frame['thermistor_coefficients'] = copy.deepcopy(raw['thermistor_coefficients'])
         if raw.get('sampling_policy') is not None:frame['sampling_policy']=copy.deepcopy(raw['sampling_policy'])
         if not frame['rate_status'] and (raw.get('sampling_policy') or {}).get('version')!=2:
             frame['rate_status'] = None  # Unknown status, never synthesize measured rates.

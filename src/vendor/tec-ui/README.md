@@ -1,4 +1,4 @@
-# Cloud Lab shared TEC UI 1.4.4
+# Cloud Lab shared TEC UI 1.4.5
 
 Canonical editable source: Mac website/packages/tec-ui. Windows consumes the exact verified release at remote_lab/vendor/tec-ui; vendor is immutable. React and lucide are peer dependencies resolved from the host, never bundled/copied node_modules.
 

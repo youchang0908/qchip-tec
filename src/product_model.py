@@ -2,6 +2,8 @@
 import copy
 import json
 import math
+import logging
+import re
 import queue
 import secrets
 import socket
@@ -10,6 +12,8 @@ import uuid
 from pathlib import Path
 from collections import deque
 
+from profile_paths import atomic_json
+from history_calibration import HistoryCalibration
 from local_log.host import LocalLog, default_root
 from device_discovery import BAUD_RATES
 from device_name import NEW_DEVICE_NAME, LEGACY_DEVICE_NAME, validate_device_name
@@ -97,12 +101,19 @@ class ProductModel(HardwareControlModel):
         self.settings.setdefault('device_name', NEW_DEVICE_NAME)
         self.settings.setdefault('resistance_reading_mode', True)
         self.driver.resistance_reading_mode = self.settings['resistance_reading_mode']
+        self.driver.history_thermometry = True
+        self.history_calibration = HistoryCalibration(self.settings_path)
         self.sampling = ProductSampling((), self.settings['update_interval_ms'], clock)
         log_root=local_log_root or (Path(recording_dir)/'.native_log' if simulation and recording_dir else default_root(settings_path,simulation))
         self.daily_log = LocalLog(log_root,Path(self.settings['recording_dir']),
                                   self.settings['filename_prefix']+'_raw_v1',self.source)
         self.daily_log.configure(self.settings['log_enabled'])
         self.round_robin = 0
+        self._startup_endpoint = None
+        self._retry_due = 0
+        self._retry_delay = 1
+        self._clock = clock
+        self._last_connection_file = self.settings_path.with_name('last-connection.json') if self.settings_path else None
         if simulation:
             self.driver.fake.boot_id = self.controller.boot_id
 
@@ -176,6 +187,52 @@ class ProductModel(HardwareControlModel):
         with self.sampling_lock,self.lock:
             return self.configure(dict(self.settings,**body))
 
+    def _remember_connection(self, endpoint):
+        if self._last_connection_file is None:
+            return
+        try:
+            self._last_connection_file.parent.mkdir(parents=True, exist_ok=True)
+            atomic_json(self._last_connection_file, endpoint)
+        except OSError:
+            logging.exception('Could not save the startup serial port')
+
+    def resume_saved_connection(self):
+        """Arm startup recovery only after this instance owns the acquisition server."""
+        if self._last_connection_file is None:
+            return
+        with self.lock:
+            try:
+                if self._last_connection_file.is_file():
+                    saved = json.loads(self._last_connection_file.read_text(encoding='utf-8'))
+                else:
+                    # Up to 1.1.0 there was only the user's saved port and baud.
+                    old = json.loads(self.settings_path.read_text(encoding='utf-8')) if self.settings_path.is_file() else {}
+                    saved = [old['device_port'], self.settings['baud_rate']] if 'device_port' in old else None
+                    self._remember_connection(saved)
+                if saved is None:
+                    return
+                port, baud = saved
+                if not isinstance(port, str) or not re.fullmatch(r'COM[1-9][0-9]{0,3}', port) or type(baud) is not int or baud not in BAUD_RATES:
+                    raise ValueError('Invalid saved serial endpoint')
+            except (OSError, TypeError, ValueError):
+                logging.exception('Could not restore the startup serial port')
+                return
+            self._startup_endpoint = (port, baud)
+            self._retry_due = self._clock()
+            self._retry_delay = 1
+
+    def set_connection(self, connected):
+        with self.lock:
+            if self._startup_endpoint is not None:
+                if connected and self.connection_state == 'connecting':
+                    raise Rejected('通信连接正在处理中')
+                self._startup_endpoint = None
+                if not connected and not self.connected:
+                    self.connection_state = 'disconnecting' if self.connection_state == 'connecting' else 'disconnected'
+                    self.connection_error = None
+                    return self.snapshot()
+            return super().set_connection(connected)
+
     def device_connection(self, body):
         if not isinstance(body,dict) or type(body.get('connected')) is not bool:
             raise Rejected('设备连接格式无效')
@@ -184,6 +241,8 @@ class ProductModel(HardwareControlModel):
         if set(body)!=expected:
             raise Rejected('设备连接格式无效')
         with self.sampling_lock,self.lock:
+            if not connected and self._startup_endpoint is not None:
+                return self.set_connection(False)
             if self.connection_state in ('connecting','disconnecting'):
                 raise Rejected('通信连接正在处理中')
             if connected:
@@ -191,9 +250,12 @@ class ProductModel(HardwareControlModel):
                 self.configure_device({k:body[k] for k in ('device_port','baud_rate')})
             return self.set_connection(connected)
 
-    def _connect(self):
-        self.driver.baud_rate = self.settings['baud_rate']
-        device = self.driver.open(self.settings['device_port'])
+    def _connect(self, startup_endpoint=None):
+        port, baud = startup_endpoint or (self.settings['device_port'], self.settings['baud_rate'])
+        self.driver.baud_rate = baud
+        device = self.driver.open(port)
+        with self.lock:
+            self.history_calibration.select(port, device['model'], self.driver.identity_readback)
         ids = list(device['channel_ids'])
         if ids not in ([1], [1, 2, 3, 4]):
             raise Rejected('UNSUPPORTED_CHANNEL_LAYOUT')
@@ -201,6 +263,9 @@ class ProductModel(HardwareControlModel):
         if self.stop.is_set():
             return
         with self.lock:
+            if startup_endpoint is not None and self._startup_endpoint != startup_endpoint:
+                self._disconnect()
+                return
             self.stream = str(uuid.uuid4())
             self.seq = 0
             self.history.clear()
@@ -218,12 +283,22 @@ class ProductModel(HardwareControlModel):
             self.daily_log.begin_session(self.stream,ids)
             for reading in readings:
                 self._accept(reading)
+            self._startup_endpoint = None
+            self._remember_connection([port, baud])
 
     def _accept(self, reading):
         if (type(reading.get('id')) is not int or reading['id'] not in self.channel_ids or
                 type(reading.get('temperature')) not in (int, float) or not math.isfinite(reading['temperature']) or
                 type(reading.get('sampled_at')) not in (int, float) or not math.isfinite(reading['sampled_at'])):
             raise Rejected('INVALID_SAMPLE')
+        if self.driver.is_5240:
+            if self.driver.verified_constants is not None:
+                self.history_calibration.remember(self.driver.verified_constants)
+            elif (self.driver.thermistor_constants is not None
+                    and self.driver.thermistor_constants != self.history_calibration.coefficients):
+                # A newly read but inconsistent calibration supersedes the old
+                # evidence. A bad individual R sample does not erase a verified profile.
+                self.history_calibration.remember(None)
         return super()._accept(reading)
 
     def sample(self, stamp, sampled_channels=None):
@@ -294,7 +369,8 @@ class ProductModel(HardwareControlModel):
                 parameter_write_attempts=self.driver.parameter_write_attempts,
                 query_count=self.driver.query_count,
                 read_only=self.settings['read_only'], connection_state=self.connection_state,
-                device_name=self.settings['device_name'],
+                device_name=self.settings['device_name'], connection_retrying=self._startup_endpoint is not None,
+                thermistor_coefficients=self.history_calibration.channels(),
                 connection_error=self.connection_error, device=copy.deepcopy(self.device),
                 channel_ids=list(self.channel_ids), channel_count=len(self.channel_ids),
                 channel_sample_hz=rates, sampling_policy=self.sampling.snapshot(self.connected, rates),
@@ -331,19 +407,35 @@ class ProductModel(HardwareControlModel):
         quiet_until = 0
         try:
             while not self.stop.is_set():
-                try:
-                    connect = self.connection_requests.get_nowait()
-                except queue.Empty:
-                    connect = None
+                startup_endpoint = None
+                with self.lock:
+                    try:
+                        connect = self.connection_requests.get_nowait()
+                    except queue.Empty:
+                        connect = None
+                        if self._startup_endpoint is not None and self._clock() >= self._retry_due:
+                            startup_endpoint = self._startup_endpoint
+                            connect = True
+                            self.connection_state = 'connecting'
+                            self.connection_epoch += 1
                 if connect is not None:
                     try:
                         if connect:
-                            self._connect()
+                            self._connect(startup_endpoint)
                             due = {ch: 0 for ch in self.channel_ids}
                         else:
                             self._disconnect()
                     except Exception as error:
                         self._disconnect(error)
+                        if startup_endpoint is not None:
+                            with self.lock:
+                                if self._startup_endpoint == startup_endpoint:
+                                    self._retry_due = self._clock() + self._retry_delay
+                                    self.connection_error = f'{startup_endpoint[0]} 连接失败，{self._retry_delay} 秒后重试：{error}'
+                                    self._retry_delay = min(60, 2 * self._retry_delay)
+                                else:
+                                    self.connection_state = 'disconnected'
+                                    self.connection_error = None
                 try:
                     ticket = self.commands.get_nowait()
                 except queue.Empty:

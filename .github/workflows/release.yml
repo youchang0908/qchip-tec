@@ -8,7 +8,12 @@ on:
       tag:
         description: Existing stable release tag to build
         required: true
-        default: v1.0.0
+        default: v1.1.1
+      publish_when_verified:
+        description: Build main and create a new release only after the packaged EXE passes
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +40,7 @@ jobs:
       - name: Check out the released tag
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.publish_when_verified && github.sha || format('refs/tags/{0}', env.RELEASE_TAG) }}
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -71,6 +76,11 @@ jobs:
       - name: Check first-install script with offline fixtures
         shell: powershell
         run: ./tests/test_install.ps1
+      - name: Verify pre-login boot task on an isolated Windows account
+        shell: powershell
+        env:
+          QCHIP_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tests/test_boot_task_windows.ps1
       - name: Build and verify release assets
         shell: pwsh
         run: |
@@ -91,7 +101,19 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path artifacts/build.log) { Get-Content artifacts/build.log -Tail 100 }
+      - name: Publish new release with its verified files
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_when_verified }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Publish from main only' }
+          $version = $env:RELEASE_TAG.Substring(1)
+          gh release create $env:RELEASE_TAG --target $env:GITHUB_SHA --title "Qchip TEC $version" --notes-file "docs/RELEASE_NOTES_$version.md" artifacts/Qchip-TEC-Windows-x64.zip artifacts/update.json artifacts/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Attach the verified program and manifest to this release
+        if: ${{ !inputs.publish_when_verified }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

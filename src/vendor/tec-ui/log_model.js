@@ -35,6 +35,45 @@ export function isoInput(ms){return new Date(ms+8*60*60*1000).toISOString().slic
 export function axisClock(ms){return isoInput(ms).slice(11,19);}
 export function fmt(value,digits=4){return Number.isFinite(value)?value.toFixed(digits):'—';}
 export function stamp(ms){return isoInput(ms).replace('T',' ');}
+// Inputs are the device's unscaled Steinhart–Hart A, B, C and logged kΩ.
+export function hasThermistorCoefficients(abc) {
+  return Array.isArray(abc) && abc.length === 3 && abc.every(Number.isFinite) && abc.some(value=>value!==0);
+}
+
+export function temperatureFromLogRow(row, abc) {
+  if (!hasThermistorCoefficients(abc) || !Number.isFinite(row.resistance_kohm) || row.resistance_kohm <= 0) return null;
+  const logR = Math.log(row.resistance_kohm * 1000);
+  const [a,b,c] = abc;
+  const inverseK = a + b * logR + c * logR ** 3;
+  if (inverseK <= 0 || b + 3 * c * logR ** 2 <= 0) return null;
+  const degrees = 1 / inverseK - 273.15;
+  // A previous probe on this channel may have used another calibration.
+  if (!Number.isFinite(degrees) || (Number.isFinite(row.temperature_c) && Math.abs(degrees - row.temperature_c) > 0.1)) return null;
+  return degrees;
+}
+
+export function convertedResistanceSeries(data, coefficients) {
+  if (!data) return data;
+  const series = {};
+  for (const [channel, paths] of Object.entries(data.series)) {
+    const output = [];
+    for (const points of paths) {
+      let segment = [];
+      for (const row of points) {
+        const degrees = temperatureFromLogRow(row, coefficients?.[channel]);
+        if (degrees === null) {
+          segment = [];
+          continue;
+        }
+        if (!segment.length) output.push(segment);
+        segment.push({...row, converted_temperature_c:degrees});
+      }
+    }
+    series[channel] = output;
+  }
+  return {...data, series};
+}
+
 export function nearestPoint(series,ms){
   let nearest=null;
   for(const [channel,paths] of Object.entries(series))for(const points of paths)for(const point of points){

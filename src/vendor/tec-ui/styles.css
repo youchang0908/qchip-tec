@@ -110,7 +110,9 @@
 
 /* Acquisition pause is source-owned; display pause remains a separate control. */
 .qchip-tec .spark-area { position:relative; min-height:44px; }
-.qchip-tec .resistance-reading-caption { display:block; margin:-7px 0 9px; color:var(--muted); font:10px/1.3 var(--mono); }
+.qchip-tec .curve-panel .chart-stats { flex-wrap:wrap; }
+.qchip-tec .chart-stats > span, .qchip-tec .resistance-reading-caption { white-space:nowrap; }
+.qchip-tec .resistance-reading-caption { font:10px/1.3 var(--mono); }
 .qchip-tec .acquisition-paused .measurement-trace { opacity:.22; }
 .qchip-tec .acquisition-pause-label { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; pointer-events:none; color:var(--muted); font:900 clamp(24px,4vw,52px)/1 var(--sans); letter-spacing:.04em; }
 .qchip-tec .spark-area .acquisition-pause-label { font-size:24px; }

@@ -3,6 +3,7 @@ import {Settings, X, Folder, Gauge, FileText, Clock3, Waves, PlugZap, LockKeyhol
 import {ToggleSwitch} from '../vendor/tec-ui/components.jsx';
 import {CloudLinkSetting} from './CloudLinkSetting.jsx';
 import {NativeLogSettings} from './NativeLogSettings.jsx';
+import {StartupSetting} from './StartupSetting.jsx';
 import {UpdatesPanel} from './UpdatesPanel.jsx';
 import {AboutPanel} from '../vendor/tec-ui/AboutPanel.jsx';
 const sections=[['sampling','采样与显示',Gauge],['device','设备',PlugZap],['logging','日志',Folder],['bridge','云桥接',Globe],['about','关于',Info]];
@@ -16,10 +17,11 @@ export function SettingsDialog({settings, state, channelIds=[], logging, save, c
   const [draftThermalColors,setDraftThermalColors]=useState(thermalColors);
   useEffect(()=>{const d=dialog.current;d.showModal();return ()=>d.close();},[]);
   const update=(key,value)=>{setDraft(s=>({...s,[key]:value}));setError('');};
+  const retrying=Boolean(state?.connection_retrying);
   const connectionPending=['connecting','disconnecting'].includes(state?.connection_state);
   const applyConnection=async()=>{
     setBusy(true);setError('');
-    try{await connection(!state.connected,draft.device_port,draft.baud_rate);}
+    try{await connection(!retrying&&!state.connected,draft.device_port,draft.baud_rate);}
     catch(e){setError(e.message);}
     finally{setBusy(false);}
   };
@@ -41,7 +43,7 @@ export function SettingsDialog({settings, state, channelIds=[], logging, save, c
       <div className="settings-heading"><h2 id="settings-title"><Settings size={19}/>设置</h2><button type="button" className="icon-button" aria-label="关闭设置" onClick={close} disabled={busy||cloudBusy}><X size={17}/></button></div>
       <div className="settings-layout">
         <div className="settings-categories" role="tablist" aria-label="设置类别" ref={tabs} onKeyDown={tabKey}>{sections.map(([id,label,Icon])=><button type="button" role="tab" id={`settings-tab-${id}`} aria-controls="settings-panel" aria-selected={section===id} tabIndex={section===id?0:-1} onClick={()=>setSection(id)} disabled={cloudBusy} key={id}><Icon size={16}/>{label}</button>)}</div>
-        <section className="settings-content" role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${section}`} tabIndex={0}>
+        <section key={section} className="settings-content" role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${section}`} tabIndex={0}>
           <h3>{sections.find(([id])=>id===section)[1]}</h3>
           {section==='sampling'&&<>
             {!draft.overclock_enabled&&<div className="settings-field"><label htmlFor="minimum-sleep"><Clock3 size={16}/>读后最小休眠</label><div className="duration-input"><input id="minimum-sleep" type="number" min="1" max="5000" step="1" value={draft.update_interval_ms} onChange={e=>update('update_interval_ms',e.target.value===''?'':Number(e.target.value))} disabled={busy} required/><span>ms</span></div></div>}
@@ -58,13 +60,15 @@ export function SettingsDialog({settings, state, channelIds=[], logging, save, c
           </>}
           {section==='device'&&<>
             <div className="settings-field"><label htmlFor="device-name">本机名称</label><div className="device-name-row"><input id="device-name" type="text" value={draft.device_name??''} onChange={e=>update('device_name',e.target.value)} maxLength={96} disabled={busy} spellCheck="false"/><button type="button" className="button secondary" onClick={applyName} disabled={busy||cloudBusy||draft.device_name?.trim()===settings.device_name}>保存名称</button></div></div>
-            <div className="device-connection-row"><div className="settings-field"><label htmlFor="device-port">设备端口</label><input id="device-port" type="text" value={draft.device_port} onChange={e=>update('device_port',e.target.value.toUpperCase())} pattern="COM[1-9][0-9]{0,3}" maxLength={7} placeholder="COM8" disabled={busy||connectionPending} required spellCheck="false"/></div><div className="settings-field"><label htmlFor="host-baud">波特率</label><select id="host-baud" value={draft.baud_rate} onChange={e=>update('baud_rate',Number(e.target.value))} disabled={busy||connectionPending}>{[300,1200,2400,4800,9600,19200,38400,57600,115200].map(n=><option key={n} value={n}>{n}</option>)}</select></div><button type="button" className={`button ${state?.connected?'secondary':'primary'}`} onClick={applyConnection} disabled={busy||cloudBusy||connectionPending}><PlugZap size={16}/>{connectionPending?'处理中…':state?.connected?'断开':'连接'}</button></div>
+            <div className="device-connection-row"><div className="settings-field"><label htmlFor="device-port">设备端口</label><input id="device-port" type="text" value={draft.device_port} onChange={e=>update('device_port',e.target.value.toUpperCase())} pattern="COM[1-9][0-9]{0,3}" maxLength={7} placeholder="COM8" disabled={busy||connectionPending||retrying} required spellCheck="false"/></div><div className="settings-field"><label htmlFor="host-baud">波特率</label><select id="host-baud" value={draft.baud_rate} onChange={e=>update('baud_rate',Number(e.target.value))} disabled={busy||connectionPending||retrying}>{[300,1200,2400,4800,9600,19200,38400,57600,115200].map(n=><option key={n} value={n}>{n}</option>)}</select></div><button type="button" className={`button ${(retrying||state?.connected)?'secondary':'primary'}`} onClick={applyConnection} disabled={busy||cloudBusy||(connectionPending&&!retrying)}><PlugZap size={16}/>{retrying?'取消重连':connectionPending?'处理中…':state?.connected?'断开':'连接'}</button></div>
+            <p className="device-reconnect-note">每次启动时自动连接上次使用的串口；设备稍后就绪也会重试。</p>
             <div className="settings-field settings-switch-row"><label htmlFor="read-only"><LockKeyhole size={16}/>全部通道只读</label><ToggleSwitch id="read-only" label="全部通道只读" checked={draft.read_only} onChange={value=>update('read_only',value)} disabled={busy}/></div>
             {state?.connected && /^Arroyo 5240(?:-|$)/i.test(state.device?.model??'') && <div className="settings-field settings-switch-row">
               <label htmlFor="resistance-reading-mode">由电阻换算温度</label>
               <ToggleSwitch id="resistance-reading-mode" label="由电阻换算温度" checked={draft.resistance_reading_mode??true} onChange={value=>update('resistance_reading_mode',value)} disabled={busy}/>
             </div>}
-            <dl className="device-information"><div><dt>型号</dt><dd>{state?.device?.model??'尚未读取'}</dd></div><div><dt>通道</dt><dd>{state?.channel_count||'—'}</dd></div><div><dt>连接状态</dt><dd>{connectionPending?'处理中':state?.connected?'已连接':'未连接'}</dd></div><div><dt>实际端口</dt><dd>{state?.connected?`${state.device?.port??'—'} · ${state.device?.baud_rate??'—'}`:'—'}</dd></div></dl>
+            {logTransport?.local&&<StartupSetting transport={logTransport.local}/>}
+            <dl className="device-information"><div><dt>型号</dt><dd>{state?.device?.model??'尚未读取'}</dd></div><div><dt>通道</dt><dd>{state?.channel_count||'—'}</dd></div><div><dt>连接状态</dt><dd>{retrying?'正在重连':connectionPending?'处理中':state?.connected?'已连接':'未连接'}</dd></div><div><dt>实际端口</dt><dd>{state?.connected?`${state.device?.port??'—'} · ${state.device?.baud_rate??'—'}`:'—'}</dd></div></dl>
           </>}
           {section==='logging'&&(logTransport?<NativeLogSettings transport={logTransport} draft={logDraft} onDraftChange={setLogDraft} onBusyChange={setCloudBusy}/>:<>
             <div className="settings-field settings-switch-row"><label htmlFor="log-enabled"><FileText size={16}/>后台日志</label><ToggleSwitch id="log-enabled" label="后台日志" checked={draft.log_enabled} onChange={value=>update('log_enabled',value)} disabled={busy}/></div>

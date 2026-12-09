@@ -16,10 +16,19 @@ from .ui_preferences import UiPreferences
 
 class HardwareControlHandler(Handler):
     def do_GET(self):
+        if urlparse(self.path).path=='/api/capabilities' and hasattr(self.server, 'desktop_profile_id'):
+            if not self.trusted():return self.send({'error':'FORBIDDEN'},403)
+            return self.send(dict(self.server.sim.capabilities(), desktop_profile_id=self.server.desktop_profile_id))
         if urlparse(self.path).path=='/api/updates/state':
             if not self.trusted(writing=True):return self.send({'error':'FORBIDDEN'},403)
             manager=getattr(self.server,'updates',None)
-            return self.send(manager.snapshot() if manager else {'state':'unavailable','message':'此入口不支持更新'})
+            state = manager.snapshot() if manager else {'state':'unavailable','message':'此入口不支持更新'}
+            if getattr(self.server, 'boot_update', None):
+                state['boot_managed'] = True
+            return self.send(state)
+        if urlparse(self.path).path == '/api/updates/boot-handoff':
+            from boot_update import boot_request
+            return boot_request(self, 'boot-handoff', None)
         if self.path.startswith('/api/local-log/'):
             from local_log.http import handle
             if handle(self):return
@@ -37,6 +46,13 @@ class HardwareControlHandler(Handler):
             from local_log.http import handle
             if handle(self):return
         path=urlparse(self.path).path
+        if path == '/api/updates/boot-commit':
+            if not self.trusted(writing=True):return self.send({'error':'FORBIDDEN'},403)
+            from boot_update import boot_request
+            try:
+                return boot_request(self, 'boot-commit', self.read_body())
+            except (ValueError, Denied):
+                return self.send({'error': 'INVALID_ARGUMENT'},400)
         if path in ('/api/updates/check','/api/updates/download','/api/updates/install'):
             if not self.trusted(writing=True):return self.send({'error':'FORBIDDEN'},403)
             try:
@@ -161,7 +177,7 @@ class HardwareControlHandler(Handler):
         raise Denied('INVALID_ARGUMENT')
 
 
-def make_server(port=8765,sim=None,data_dir=None,device='arroyo',broker_profile=None):
+def make_server(port=8765,sim=None,data_dir=None,device='arroyo',broker_profile=None,model_factory=None):
     # Bind before constructing a driver or rotating credentials; no port stealing.
     server=ThreadingHTTPServer(('127.0.0.1',port),HardwareControlHandler)
     server.daemon_threads=True
@@ -170,7 +186,8 @@ def make_server(port=8765,sim=None,data_dir=None,device='arroyo',broker_profile=
     server.broker_token=secrets.token_urlsafe(48)
     try:
         root=Path(data_dir).resolve() if data_dir else ROOT
-        if sim is not None:server.sim=sim
+        if model_factory is not None:server.sim=model_factory()
+        elif sim is not None:server.sim=sim
         elif device=='simulation':
             server.sim=HardwareControlModel(root/'TEC_data',root/'.runtime/settings.json',
                 driver=FakeArroyoLocal(),simulation=True)

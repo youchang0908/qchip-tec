@@ -60,7 +60,19 @@ def main():
             def fill(selector,value):
                 cdp.js('(()=>{const el=document.querySelector('+json.dumps(selector)+');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+json.dumps(value)+');el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));})()')
                 time.sleep(.1)
-            open_log();old=state()['storage']
+            open_log()
+            # Changing category should only change the scrollable content,
+            # including when the Windows work area is smaller than the dialog.
+            for width,height in ((1360,900),(600,450)):
+                cdp.call('Emulation.setDeviceMetricsOverride',dict(width=width,height=height,deviceScaleFactor=1,mobile=False))
+                geometry=[]
+                for tab in ('采样与显示','设备','云桥接','关于','日志'):
+                    click(tab)
+                    cdp.until('document.querySelector(".settings-content h3").textContent==='+json.dumps(tab))
+                    geometry.append(cdp.js('(()=>{const r=document.querySelector(".settings-dialog").getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()'))
+                assert all(rect==geometry[0] for rect in geometry),geometry
+            cdp.call('Emulation.clearDeviceMetricsOverride')
+            old=state()['storage']
             chosen=str(r/'chosen-logs');fill('#native-log-directory-false',chosen);fill('#native-log-prefix-false','chosen_prefix')
             assert state()['storage']['directory']==old['directory']
             click('采样与显示');click('日志')

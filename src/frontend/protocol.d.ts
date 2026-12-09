@@ -34,11 +34,13 @@ export type ControlState = {mode:'Qchip'; remote_available:false} | {
   holder?:{display_name:string;window_id:string};
 };
 export interface Frame {
+  thermistor_coefficients?: import('../vendor/tec-ui/logs').ThermistorCoefficients;
   protocol: 'qchip.tec.demo.v1';
   stream: string;
   seq: number;
   simulation: boolean;
   connected: boolean;
+  connection_retrying?: boolean;
   connection_state: 'connected' | 'disconnected' | 'connecting' | 'disconnecting' | 'error';
   connection_error: string | null;
   read_only: boolean;

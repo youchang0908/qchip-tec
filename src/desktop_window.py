@@ -4,6 +4,7 @@ from ctypes import wintypes
 import logging
 import os
 from pathlib import Path
+import sys
 import threading
 
 from server import ASSET_ROOT
@@ -73,8 +74,19 @@ def run_window(args, service_factory, check_service):
         # Explicit native log-page CSV exports use authenticated local fetch + Blob.
         webview.settings['ALLOW_DOWNLOADS'] = True
         title = getattr(args, 'window_title', None) or 'Qchip TEC' + (' · 模拟' if args.device == 'simulation' else '')
+        boot_api = None
+        if getattr(sys, 'frozen', False) and args.device == 'arroyo':
+            from boot_task import BootTaskApi
+            from desktop import local_request
+            boot_api = BootTaskApi(service.url, Path(sys.executable).resolve(), args.layout.base,
+                                   lambda: local_request(service.url + '/api/session'))
         window = webview.create_window(title, service.url, width=1360, height=860,
-            min_size=(420, 360), hidden=args.hidden, background_color='#F2F0E7', text_select=True)
+            min_size=(420, 360), hidden=args.hidden, background_color='#F2F0E7', text_select=True, js_api=boot_api)
+        if boot_api:
+            boot_api._window = window
+            if not service.owned:
+                from boot_update import update_attached
+                boot_api._install_from_boot = lambda token: update_attached(service, token, args._quit_for_update)
 
         def show(_icon=None, _item=None):
             if not quitting.is_set():
@@ -141,8 +153,14 @@ def run_window(args, service_factory, check_service):
             nonlocal watcher
             watcher = threading.Thread(target=watch, name='Desktop activation', daemon=True)
             watcher.start()
+            if boot_api:
+                def offer():
+                    return ctypes.windll.user32.MessageBoxW(None,
+                        '要让 Qchip TEC 在 Windows 登录前恢复采集，现在授权开机自恢复吗？'
+                        '\n也可以稍后在“设置 → 设备”中完成。', 'Qchip TEC · 开机自恢复', 0x24) == 6
+                threading.Thread(target=boot_api._offer, args=(offer,), daemon=True).start()
 
-        # Uses existing local HTTP APIs. No js_api or privileged browser bridge.
+        # Instrument APIs stay on the authenticated loopback service.
         # Browser profile/cache stays outside the user's cloud-synced project.
         profile = args.layout.base / ('webview2-' + str(args.port))
         webview.start(start_watch, gui='edgechromium', debug=False, private_mode=True,

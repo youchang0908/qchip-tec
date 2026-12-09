@@ -9,7 +9,7 @@ npm ci
 .\.venv\Scripts\python.exe scripts/collect_notices.py node_modules
 .\.venv\Scripts\python.exe scripts/run_tests.py
 powershell -NoProfile -File tests/test_install.ps1
-.\.venv\Scripts\python.exe scripts/build_release.py --version 1.1.0 --tag v1.1.0 --output artifacts
+.\.venv\Scripts\python.exe scripts/build_release.py --version 1.1.1 --tag v1.1.1 --output artifacts
 ```
 
 `src/version.py` 是产品版本唯一来源；tag、参数和该值必须一致，否则构建失败。npm 的0.0.0仅标识前端构建工具配置，不是产品版本。公共 UI 固定1.4.3，构建会核验 `packaging/TEC_UI_PIN.json` 的完整文件哈希。构建命令只生成资产；GitHub 发布按 `RELEASING.md` 进行。

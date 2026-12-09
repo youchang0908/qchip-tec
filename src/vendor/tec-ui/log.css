@@ -125,3 +125,10 @@
 @media(max-width:760px){.qchip-tec .tec-log-page :is(select,input,button,a){min-height:44px}.qchip-tec .tec-log-page .column-picker-button{min-width:44px}}
 
 .qchip-tec .tec-log-page button.export-link{border:0;background:transparent;padding:0;cursor:pointer;font:inherit}
+
+.qchip-tec .tec-log-page .curve-options{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-bottom:14px}
+.qchip-tec .tec-log-page .curve-options .curve-channels{margin:0;min-width:0}
+.qchip-tec .tec-log-page .log-conversion{display:grid;justify-items:end;gap:2px;margin-inline-start:auto}
+.qchip-tec .tec-log-page .log-conversion>div{display:flex;align-items:center;gap:8px}
+.qchip-tec .tec-log-page .log-conversion label{font-size:12px;cursor:pointer}
+.qchip-tec .tec-log-page .log-conversion small{font-size:10px;color:var(--muted)}

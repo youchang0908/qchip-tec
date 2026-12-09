@@ -14,6 +14,7 @@ export interface Recording {
   requested_hz: number | null; // requested at start; sample_hz can decrease via rate guard
 }
 export interface Settings {
+  resistance_reading_mode: boolean; // Local 5240 readout preference.
   device_port: string; // COM8 by default; used only on the next explicit connection
   read_only: boolean; // applies to every channel; changes app policy, never TEC settings
   detail_hz: number; // legacy preference only; page selection never changes acquisition

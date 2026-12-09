@@ -43,6 +43,7 @@ class LocalLog:
         self.guard=threading.RLock();self.config_guard=threading.Lock()
         self.enabled=False;self.error=None;self.closed=False
         self.store=self.mirror=None
+        self._mirror_error=None
         self.store_factory,self.mirror_factory=store_factory,mirror_factory
         self.selector=IntervalSelector()
         self.session=None;self.seq=0;self.segment={};self.states={};self.last={}
@@ -66,13 +67,18 @@ class LocalLog:
     def open(self):
         with self.config_guard:
             if self.error or self.closed:return False
-            if self.store is not None and self.mirror is not None:return True
-            try:
-                if self.store is None:self.store=self.store_factory(self.root/'tec-local-log-v1.sqlite3')
-                self.mirror=self.mirror_factory(self.store,self.directory,self.prefix)
-            except Exception as error:
-                with self.guard:self._fail(error)
-            return self.store is not None and self.mirror is not None and not self.error
+            if self.store is None:
+                try:
+                    self.store=self.store_factory(self.root/'tec-local-log-v1.sqlite3')
+                except Exception as error:
+                    with self.guard:self._fail(error)
+                    return False
+            if self.mirror is None and self._mirror_error is None:
+                try:
+                    self.mirror=self.mirror_factory(self.store,self.directory,self.prefix)
+                except Exception as error:
+                    self._mirror_error=str(error)
+            return True
 
     def history_store(self):
         # Opening an existing committed dataset does not enable logging, create a
@@ -89,12 +95,11 @@ class LocalLog:
     def _health(self):
         # No database query, CSV scan, flush or file operation on acquisition path.
         if self.store and self.store.error:self._fail(RuntimeError(self.store.error))
-        if self.mirror and self.mirror.error:self._fail(RuntimeError(self.mirror.error))
-        return not self.error and self.store is not None and self.mirror is not None and not self.closed
+        return not self.error and self.store is not None and not self.closed
 
     def configure(self,enabled):
         if type(enabled) is not bool:raise ValueError('Invalid log switch')
-        if enabled and self.store is None:self.open()
+        if enabled and self.mirror is None:self.open()
         with self.guard:
             if enabled and not self._health():return False
             if enabled!=self.enabled:
@@ -163,11 +168,22 @@ class LocalLog:
         except Exception as error:
             with self.guard:self._fail(error)
 
+    def _mirror_status(self):
+        if self.mirror is not None:
+            status=self.mirror.status()
+            if self._mirror_error:
+                status.update(error=self._mirror_error,active=False)
+            return status
+        if self._mirror_error is not None:
+            return dict(active=False,mirrored=0,pending=self.store.status()['records'],
+                        error=self._mirror_error,reconciling=False)
+        return None
+
     def snapshot(self):
         with self.guard:
             self._health()
             status=self.store.status() if self.store else {}
-            mirror=self.mirror.status() if self.mirror else {}
+            mirror=self._mirror_status() or {}
             return dict(enabled=self.enabled,active=self.enabled and not self.error,
                         rows=status.get('committed',0),filename=mirror.get('filename'),error=self.error,
                         accepted=status.get('accepted',0),committed=status.get('committed',0),
@@ -179,7 +195,7 @@ class LocalLog:
         self.open()
         status=self.snapshot()
         return dict(protocol=PROTOCOL,server_ms=int(time.time()*1000),channel_ids=list(channel_ids) or (self.store.channels() if self.store else []),
-                    logging=status,csv_mirror=self.mirror.status() if self.mirror else None,
+                    logging=status,csv_mirror=self._mirror_status(),
                     log_interval=self.selector.status(),
                     bounds=self.store.bounds() if self.store else dict(start_ms=None,end_ms=None,records=0),
                     storage=dict(directory=str(self.directory),prefix=self.prefix,
@@ -199,25 +215,27 @@ class LocalLog:
                 if self.enabled:raise ValueError('请先关闭日志，再修改保存位置')
                 if not self.store or self.store.error:raise ValueError('SQLite日志故障，请修复后重新启动应用')
             self.store.flush()
-            # Existing files are reconciled read-only before any append; never truncate.
             if persist:atomic_json(self.root/'csv_settings.json',dict(directory=str(directory),prefix=prefix))
-            self.mirror.configure(directory,prefix)
+            if self.mirror is None:
+                self.mirror=self.mirror_factory(self.store,directory,prefix)
+            else:
+                self.mirror.configure(directory,prefix)
             with self.guard:
                 self.directory,self.prefix=directory,prefix
-                self.error=None
+                self._mirror_error=None
         return self.state([])
 
     def close(self):
         with self.guard:self.enabled=False;self.closed=True
         try:
             if self.store:self.store.close()
-            if self.mirror:
-                # A failed sink cannot be declared caught up; keep the error visible.
-                if not self.store.error and not self.mirror.error:self.mirror.flush(timeout=5)
         except Exception as error:
             with self.guard:self._fail(error)
-        finally:
-            if self.mirror:
+        if self.mirror:
+            try:
+                if not self.store.error and not self.mirror.error:self.mirror.flush(timeout=5)
+            except Exception as error:
+                self._mirror_error=str(error)
+            finally:
                 try:self.mirror.close()
-                except Exception as error:
-                    with self.guard:self._fail(error)
+                except Exception as error:self._mirror_error=str(error)

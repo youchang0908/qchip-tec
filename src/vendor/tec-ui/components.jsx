@@ -28,7 +28,7 @@ export function PowerMetric({current, voltage, detail=false}) {
   return <Metric label={detail?'电功率 P':'P'} value={power.value} suffix={power.unit}/>;
 }
 
-export function Spark({samples, channel, acquisitionPaused=false, overclockChannel=null}) {
+export function Spark({samples, channel, acquisitionPaused=false, overclockChannel=null, fromResistance=false}) {
   const points=samples.filter(s=>s.sampled_channels.includes(channel)&&Number.isFinite(s.channels[channel-1].temperature)).slice(-100);
   const values=points.map(s=>s.channels[channel-1].temperature);
   const lo=Math.min(...values)-.001,hi=Math.max(...values)+.001;
@@ -36,6 +36,7 @@ export function Spark({samples, channel, acquisitionPaused=false, overclockChann
   const path=points.map((s,i)=>`${sampleBreak(points[i-1],s)?'M':'L'}${(s.t-start)/span*210} ${38-(values[i]-lo)/(hi-lo)*32}`).join(' ');
   return <div className={`spark-area ${acquisitionPaused?'acquisition-paused':''}`}>
     <svg className="spark" viewBox="0 0 210 44" aria-hidden="true"><path d="M0 38H210" className="spark-baseline"/><path className="measurement-trace" fill="none" stroke={COLORS[channel-1]} strokeWidth="1.5" d={path}/></svg>
+    {fromResistance&&<small className="resistance-reading-caption">Resistence Reading Mode</small>}
     {acquisitionPaused&&<div className="acquisition-pause-label"><strong>PAUSED</strong><small>通道{overclockChannel}超频中</small></div>}
   </div>;
 }
@@ -71,7 +72,7 @@ export function ChannelCard({channel:c, samples, connected, open, send, busy, ac
     <div className="channel-card-top"><h2><span className="channel-dot" style={{background:COLORS[c.id-1]}}/>CH {c.id}</h2><button className="channel-open" aria-label={`查看 CH${c.id} 通道详情`} title={`查看 CH${c.id} 通道详情`} onClick={()=>open(c.id)}><ArrowUpRight size={23}/></button></div>
     <div className="temperature-row"><div className="temperature">{fmt(c.temperature)}<span>°C</span></div><Status on={c.output} current={c.current} disconnected={!connected||(!acquisitionState.paused&&acquisitionState.stale)} last={acquisitionState.paused}/></div>
     {(acquisitionState.paused||acquisitionState.stale)&&<span className="last-reading">最后读数 · {clock(acquisitionState.last)}</span>}
-    <Spark samples={samples} channel={c.id} acquisitionPaused={acquisitionState.paused} overclockChannel={overclockChannel}/>
+    <Spark samples={samples} channel={c.id} fromResistance={c.temperature_from_resistance} acquisitionPaused={acquisitionState.paused} overclockChannel={overclockChannel}/>
     <div className="card-readings"><Metric label="R" value={fmt(c.resistance)} suffix="kΩ"/><PowerMetric current={c.current} voltage={c.voltage}/><Metric label="I" value={fmt(c.current,3)} suffix="A"/><Metric label="V" value={fmt(c.voltage,3)} suffix="V"/></div>
     <SetpointForm compact channel={c} disabled={!c.writable || !connected || busy} send={send}/>
   </article>;
@@ -133,7 +134,7 @@ export function TemperatureChart({samples, channel, seconds, paused, connected, 
       <path className="measurement-trace" d={path} clipPath={`url(#${clipId})`} fill="none" stroke={COLORS[channel-1]} strokeWidth="1.8" strokeLinejoin="round"/>
       {point && <><line x1={x(point.t)} x2={x(point.t)} y1={top} y2={h-bottom} className="cursor-line"/><circle cx={x(point.t)} cy={y(pv)} r="4" fill={COLORS[channel-1]} stroke="var(--surface)" strokeWidth="2"/></>}
     </svg>
-    {point && <div className="chart-tooltip" style={{left:Math.min(width-170,Math.max(12,x(point.t)-75))}}><span>{clock(point.t)}</span><strong>{fmt(pv,mode==='relative'?2:4)} {mode==='relative'?'mK':'°C'}</strong></div>}
+    {point && <div className="chart-tooltip" style={{left:Math.min(width-170,Math.max(12,x(point.t)-75))}}><span>{clock(point.t)}</span><strong>{fmt(pv,mode==='relative'?2:point.channels[channel-1].temperature_from_resistance?3:4)} {mode==='relative'?'mK':'°C'}</strong></div>}
     {acquisitionPaused?<div className="acquisition-pause-label"><strong>PAUSED</strong><small>通道{overclockChannel}超频中</small></div>:!visible.length&&<div className="chart-empty">等待采样数据</div>}
   </div>;
 }
@@ -188,7 +189,7 @@ export function ChannelReadings({channel, acquisitionState, connected, thermalCo
   const thermal=thermalState(channel.current,channel.voltage,channel.output);
   const tint=thermalColors&&connected&&!acquisitionState.paused&&!acquisitionState.stale&&thermal.level>0;
   const thermalStyle=tint?{'--thermal-fill':`${thermal.fill.toFixed(2)}%`,'--thermal-edge':`${thermal.edge.toFixed(2)}%`}:undefined;
-  return <section className="live-strip thermal-readings" data-thermal={tint?thermal.direction:undefined} style={thermalStyle}><div className="detail-temperature"><span>{acquisitionState.paused||acquisitionState.stale?'最后读数':'当前温度'}</span>{(acquisitionState.paused||acquisitionState.stale)&&<small className="last-reading">{clock(acquisitionState.last)}</small>}<strong>{fmt(channel.temperature,4)}<small>°C</small></strong><Status on={channel.output} current={channel.current} disconnected={!connected||(!acquisitionState.paused&&acquisitionState.stale)} last={acquisitionState.paused}/></div><div className="detail-metrics"><Metric label="温度偏差 ΔT" value={channel.mode==='T'&&Number.isFinite(channel.temperature)&&Number.isFinite(channel.setpoints.T)?fmt((channel.temperature-channel.setpoints.T)*1000,2):'—'} suffix="mK"/><Metric label="电阻 R" value={fmt(channel.resistance)} suffix="kΩ"/><Metric label="电流 I" value={fmt(channel.current,3)} suffix="A"/><Metric label="电压 V" value={fmt(channel.voltage,3)} suffix="V"/><PowerMetric detail current={channel.current} voltage={channel.voltage}/></div></section>;
+  return <section className="live-strip thermal-readings" data-thermal={tint?thermal.direction:undefined} style={thermalStyle}><div className="detail-temperature"><span>{acquisitionState.paused||acquisitionState.stale?'最后读数':'当前温度'}</span>{(acquisitionState.paused||acquisitionState.stale)&&<small className="last-reading">{clock(acquisitionState.last)}</small>}<strong>{fmt(channel.temperature,channel.temperature_from_resistance?3:4)}<small>°C</small></strong><Status on={channel.output} current={channel.current} disconnected={!connected||(!acquisitionState.paused&&acquisitionState.stale)} last={acquisitionState.paused}/></div><div className="detail-metrics"><Metric label="温度偏差 ΔT" value={channel.mode==='T'&&Number.isFinite(channel.temperature)&&Number.isFinite(channel.setpoints.T)?fmt((channel.temperature-channel.setpoints.T)*1000,2):'—'} suffix="mK"/><Metric label="电阻 R" value={fmt(channel.resistance)} suffix="kΩ"/><Metric label="电流 I" value={fmt(channel.current,3)} suffix="A"/><Metric label="电压 V" value={fmt(channel.voltage,3)} suffix="V"/><PowerMetric detail current={channel.current} voltage={channel.voltage}/></div></section>;
 }
 export function ChannelTabs({channels,selected,onSelect}) {
   return <div className="detail-nav"><div className="channel-tabs" aria-label="选择通道">{channels.map(c=><button key={c.id} className={selected===c.id?'active':''} aria-pressed={selected===c.id} onClick={()=>onSelect(c.id)}><i style={{background:COLORS[c.id-1]}}/>CH {c.id}</button>)}</div></div>;

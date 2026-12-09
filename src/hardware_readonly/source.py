@@ -19,6 +19,13 @@ SAMPLE_FIELDS = ('id', 'temperature', 'setpoint', 'current', 'voltage', 'output'
 MAX_BYTES = 16_000_000
 
 
+def project_channel(channel, fields):
+    result = {key: copy.deepcopy(channel.get(key)) for key in fields}
+    if channel.get('temperature_from_resistance') is True:
+        result['temperature_from_resistance'] = True
+    return result
+
+
 class Rejected(ValueError):
     pass
 
@@ -97,7 +104,7 @@ class SourceCache:
         if (ids not in ([1],[1,2,3,4]) and not (ids==[] and not raw['connected'] and raw.get('samples')==[])) or any(type(ch) is not int for ch in ids):
             raise Rejected('one or four discovered channels required')
         if raw.get('channel_count',len(ids))!=len(ids):raise Rejected('channel count mismatch')
-        cleaned = [{k: copy.deepcopy(c.get(k)) for k in CHANNEL_FIELDS} for c in raw['channels']]
+        cleaned = [project_channel(c, CHANNEL_FIELDS) for c in raw['channels']]
         for c in cleaned:
             c['writable'] = False
         # Lazy import avoids a module cycle; this has no instrument dependencies.
@@ -122,7 +129,7 @@ class SourceCache:
                 raise Rejected('sample channel mismatch')
             if s['t'] >= raw['server_time'] - 120:
                 point={'seq': s['seq'], 't': s['t'], 'sampled_channels': list(s['sampled_channels']),
-                       'channels': [{k: copy.deepcopy(c.get(k)) for k in SAMPLE_FIELDS} for c in s['channels']]}
+                       'channels': [project_channel(c, SAMPLE_FIELDS) for c in s['channels']]}
                 if 'sampling_revision' in s:
                     revision=s['sampling_revision']
                     if type(revision) is not int or not 0<=revision<=2**53-1 or policy is not None and revision>policy['revision']:

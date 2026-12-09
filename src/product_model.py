@@ -95,6 +95,8 @@ class ProductModel(HardwareControlModel):
         self.settings.setdefault('baud_rate', 38400)
         self.settings.setdefault('log_enabled', False)
         self.settings.setdefault('device_name', NEW_DEVICE_NAME)
+        self.settings.setdefault('resistance_reading_mode', True)
+        self.driver.resistance_reading_mode = self.settings['resistance_reading_mode']
         self.sampling = ProductSampling((), self.settings['update_interval_ms'], clock)
         log_root=local_log_root or (Path(recording_dir)/'.native_log' if simulation and recording_dir else default_root(settings_path,simulation))
         self.daily_log = LocalLog(log_root,Path(self.settings['recording_dir']),
@@ -108,7 +110,7 @@ class ProductModel(HardwareControlModel):
     def validate_settings(body):
         if not isinstance(body, dict):
             raise Rejected('INVALID_SETTINGS')
-        extra = {'update_interval_ms', 'baud_rate', 'log_enabled', 'device_name'}
+        extra = {'update_interval_ms', 'baud_rate', 'log_enabled', 'device_name', 'resistance_reading_mode'}
         value = Simulator.validate_settings({k: v for k, v in body.items() if k not in extra})
         sleep = body.get('update_interval_ms', 1)
         baud = body.get('baud_rate', 38400)
@@ -117,13 +119,17 @@ class ProductModel(HardwareControlModel):
             raise Rejected('INVALID_MIN_SLEEP')
         if type(baud) is not int or baud not in BAUD_RATES:
             raise Rejected('INVALID_BAUD_RATE')
+        resistance_mode = body.get('resistance_reading_mode', True)
+        if type(resistance_mode) is not bool:
+            raise Rejected('INVALID_RESISTANCE_READING_MODE')
         if type(enabled) is not bool:
             raise Rejected('INVALID_LOG_SWITCH')
         try:
             name=validate_device_name(body.get('device_name',LEGACY_DEVICE_NAME))
         except ValueError:
             raise Rejected('本机名称请输入1–48个可见字符') from None
-        return dict(value, update_interval_ms=sleep, baud_rate=baud, log_enabled=enabled, device_name=name)
+        return dict(value, update_interval_ms=sleep, baud_rate=baud, log_enabled=enabled, device_name=name,
+                    resistance_reading_mode=resistance_mode)
 
     def _persist_settings(self, settings):
         if self.settings_path:
@@ -141,7 +147,7 @@ class ProductModel(HardwareControlModel):
             if not isinstance(body, dict):
                 raise Rejected('INVALID_SETTINGS')
             body = dict(body)
-            for key in ('overclock_enabled', 'overclock_channel', 'overclock_target', 'update_interval_ms', 'baud_rate', 'log_enabled', 'device_name'):
+            for key in ('overclock_enabled', 'overclock_channel', 'overclock_target', 'update_interval_ms', 'baud_rate', 'log_enabled', 'device_name', 'resistance_reading_mode'):
                 body.setdefault(key, self.settings[key])
             settings = self.validate_settings(body)
             if self.connection_state in ('connecting','disconnecting') and any(settings[k]!=self.settings[k] for k in ('device_port','baud_rate')):
@@ -156,6 +162,7 @@ class ProductModel(HardwareControlModel):
                 self.sampling.revision += 1
             self.sampling.min_sleep_ms = settings['update_interval_ms']
             self.settings = settings
+            self.driver.resistance_reading_mode = settings['resistance_reading_mode']
             self.daily_log.configure(settings['log_enabled'])
             self.daily_log.acquisition_state({ch:('missing' if not self.connected else 'paused' if self.sampling.enabled and ch!=self.sampling.channel else 'sampling') for ch in self.channel_ids})
             if old_read_only != settings['read_only']:
@@ -227,11 +234,15 @@ class ProductModel(HardwareControlModel):
         self.history.append(dict(seq=self.seq, t=stamp, sampling_revision=self.sampling.revision,
             sampled_channels=sampled_channels, channels=[{k: c.get(k) for k in (
                 'id', 'temperature', 'current', 'voltage', 'output')} | {'setpoint': c['setpoints']['T']}
+                | ({'temperature_from_resistance': True} if c.get('temperature_from_resistance') else {})
                 for c in self.channels]))
         while self.history and self.history[0]['t'] < stamp - HISTORY_SECONDS:
             self.history.popleft()
         for ch in sampled_channels:
-            self.daily_log.observe(self.channels[ch-1])
+            reading = self.channels[ch-1]
+            if 'instrument_temperature' in reading:
+                reading = dict(reading, temperature=reading['instrument_temperature'])
+            self.daily_log.observe(reading)
 
     def _disconnect(self,error=None):
         if hasattr(self,'daily_log'):
@@ -276,6 +287,7 @@ class ProductModel(HardwareControlModel):
             control = self.controller.get_control(self.local_ctx)
             channels = copy.deepcopy(self.channels)
             for channel in channels:
+                channel.pop('instrument_temperature', None)
                 channel['writable'] = self.connected and not self.settings['read_only'] and control['mode'] == 'Qchip'
             return dict(protocol=PROTOCOL, stream=self.stream, seq=self.seq,
                 simulation=self.simulation, connected=self.connected, overview_hz=None,

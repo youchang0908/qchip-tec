@@ -51,7 +51,7 @@ def validate(record):
 
 
 class LogStore:
-    def __init__(self, path, capacity=1024, batch_size=128, commit_seconds=.1):
+    def __init__(self, path, capacity=1024, batch_size=128, commit_seconds=.1, startup_timeout=30):
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.queue = queue.Queue(maxsize=capacity)
@@ -63,6 +63,7 @@ class LogStore:
         self.existing_records = 0
         self._guard = threading.Lock()
         self._stop = threading.Event()
+        self._startup_cancel = threading.Event()
         self._ready = threading.Event()
         self._closed = False
         self._lockfile = self.path.with_suffix('.writer.lock').open('a+b')
@@ -83,8 +84,16 @@ class LogStore:
             raise RuntimeError('Another local log writer owns this database; no takeover attempted') from None
         self._thread = threading.Thread(target=self._write, name='local-log-single-writer', daemon=True)
         self._thread.start()
-        if not self._ready.wait(5):
-            raise RuntimeError('SQLite writer did not start')
+        if not self._ready.wait(startup_timeout):
+            # A large, cold existing history can legitimately take >5s to check.
+            # The constructor has admitted no records yet. Cancel initialization
+            # and wait for SQLite to release ownership, rather than orphaning a
+            # healthy writer which the caller can never close or use.
+            self._startup_cancel.set()
+            self._stop.set()
+            self._thread.join(timeout=4)
+            raise RuntimeError('SQLite initialization timed out; writer stopping' if self._thread.is_alive()
+                               else 'SQLite initialization timed out; writer stopped safely')
         if self.error:
             self.close()
             raise RuntimeError(self.error)
@@ -139,6 +148,7 @@ class LogStore:
                             old.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION):
                         raise ValueError('Existing SQLite belongs to another format; preserved without migration')
             connection = sqlite3.connect(str(self.path), timeout=3)
+            connection.set_progress_handler(lambda:int(self._startup_cancel.is_set()),10000)
             connection.execute('PRAGMA journal_mode=WAL')
             connection.execute('PRAGMA synchronous=FULL')
             version = connection.execute('PRAGMA user_version').fetchone()[0]
@@ -169,6 +179,8 @@ class LogStore:
             try:history_index.initialize(connection)
             except Exception as error:
                 self.history_error='HISTORY_INDEX_FAILED: '+type(error).__name__
+            if self._startup_cancel.is_set():raise TimeoutError('SQLite initialization cancelled')
+            connection.set_progress_handler(None,0)
             self._ready.set()
             while not self._stop.is_set() or not self.queue.empty():
                 try:
@@ -214,9 +226,12 @@ class LogStore:
         except Exception as error:
             self._fail(error)
         finally:
-            self._ready.set()
             if connection is not None:
                 connection.close()
+            # Retain the OS lock until the actual writer/connection is finished,
+            # including when construction failed before returning an owner.
+            self._lockfile.close()
+            self._ready.set()
 
     def close(self):
         if self._closed:

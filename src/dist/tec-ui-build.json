@@ -1,12 +1,22 @@
 {
-  "version": "1.0.1",
-  "package_version": "1.4.3",
-  "pin_sha256": "337411af7df2048510d0d73a0b963d3d5ec5601ddf33ad9c77dd3ef611bd6224",
+  "version": "1.1.0",
+  "package_version": "1.4.4",
+  "pin_sha256": "cd8527879fb5f4317df56d4fef8c36103cf4a8435821bf3df98d722608f488ba",
   "vendor_files": [
+    {
+      "path": "AboutPanel.jsx",
+      "bytes": 2024,
+      "sha256": "afa40962da037b1b647a504bd68d2b6fe7a591448afd40d64f979801d4891202"
+    },
     {
       "path": "README.md",
       "bytes": 6947,
-      "sha256": "e1002e9a1e51f71facfbccd3c3afab68b0ac74d67848be318b25a50604603887"
+      "sha256": "777d9b2d1d9f342f7d171dd4c0baa66dbdc877de7d0812ce89a5c658b6d2eca2"
+    },
+    {
+      "path": "about.css",
+      "bytes": 1300,
+      "sha256": "ceb3f9e6d5be8e4ca83c37e8e45f40bf55b0c89f7528678c3e27f57a0105c24b"
     },
     {
       "path": "chartMotion.js",
@@ -15,13 +25,13 @@
     },
     {
       "path": "components.d.ts",
-      "bytes": 2588,
-      "sha256": "bce747f64a9491ed74759eec68b33ee126032ee405f314e216d6ad5d38fcba09"
+      "bytes": 2612,
+      "sha256": "b905cb14e0377aed22ceda161306052cca9204b02bcdbbc923591ddd5e711d50"
     },
     {
       "path": "components.jsx",
-      "bytes": 20232,
-      "sha256": "0bb885673c37077e8803c88488fa12c33abf19b4e6e9013d3f00c029a4f6d622"
+      "bytes": 20495,
+      "sha256": "9aabdb2229001af22449a4ca63dc6e299761ebb60c225808c758895a53c23b39"
     },
     {
       "path": "datetime.jsx",
@@ -35,8 +45,8 @@
     },
     {
       "path": "display.d.ts",
-      "bytes": 1421,
-      "sha256": "ccd8c89e4d606fdc80b8ef3b2580ce6000303670f894c4bc9aa832575506d7ad"
+      "bytes": 1562,
+      "sha256": "b72d01d7d2ac70c840f77a11cbee5f805128ed5c11f7bcb793846ea2c799bdca"
     },
     {
       "path": "index.js",
@@ -76,7 +86,7 @@
     {
       "path": "package.json",
       "bytes": 376,
-      "sha256": "e947ff522221a068dcdda1a27554df3287c9d0b537502f312202fac50d197ae3"
+      "sha256": "0f883074a6ee11e0db5667ff198b27a2e2a73ba63ecd1ea8fe15c69f20669dab"
     },
     {
       "path": "preferences.d.ts",
@@ -95,13 +105,13 @@
     },
     {
       "path": "styles.css",
-      "bytes": 39516,
-      "sha256": "6d0c1bb97defa677e604e840fb7a00066bc8697934fa171c61264496350f6f06"
+      "bytes": 39640,
+      "sha256": "fd46d7d0ad98a34cf1a89de0061ab4a2970003adbd40531bb3732538f1f48530"
     },
     {
       "path": "MANIFEST.json",
-      "bytes": 2958,
-      "sha256": "7d346530a1f440c3536911d995858e914a8719c2ffa7b22bd548e1234e8a1dd1"
+      "bytes": 3251,
+      "sha256": "6e37bf94b2b96875b95d7360c47f87c44ac697fb5fde45d5f52c14a33f96c0c2"
     }
   ],
   "assets": [
@@ -112,13 +122,13 @@
     },
     {
       "path": "app.js",
-      "bytes": 299807,
-      "sha256": "c5f82c22f3601ff86b402f4fb22e109b062f4c61e8c62c1edd7858d5be99509b"
+      "bytes": 303424,
+      "sha256": "04ce9e8f4c7ca6d301937549abfb5c826ba77a672750033c4525b8acf0e96e7b"
     },
     {
       "path": "app.css",
-      "bytes": 66395,
-      "sha256": "4ae0afee20a1a0f31fe2fcb5947ba44dc8c507b9d2dfd1beec1f2dd361325238"
+      "bytes": 67704,
+      "sha256": "741001ceb1b83053fe81b5068811cc31bced3ad04ca371c47a87fdfa50349073"
     }
   ]
 }

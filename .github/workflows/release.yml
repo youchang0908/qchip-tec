@@ -83,6 +83,9 @@ jobs:
           foreach ($name in @('Qchip-TEC-Windows-x64.zip', 'update.json', 'SHA256SUMS.txt')) {
             if (-not (Test-Path (Join-Path artifacts $name))) { throw "Missing release asset: $name" }
           }
+      - name: Check the packaged EXE with one and four simulated channels
+        shell: pwsh
+        run: python scripts/smoke_exe.py "artifacts/portable/Qchip TEC.exe" --output artifacts/simulation-check.json
       - name: Show packaging diagnostics on failure
         if: failure()
         shell: pwsh

@@ -3,6 +3,7 @@ export type Mode = 'T' | 'R' | 'ITE';
 export interface Channel {
   id: number;
   temperature: number | null; // deg C; null until a real measurement exists
+  temperature_from_resistance?: boolean; // True when this temperature was converted from measured resistance.
   resistance: number | null; // kOhm; real adapter checks thermistor sensor type
   current: number | null; // A
   voltage: number | null; // V
@@ -29,5 +30,5 @@ export interface Sample {
   seq: number;
   t: number; // UNIX seconds, sampled by service
   sampled_channels: number[]; // only these channels acquired a new reading in this frame
-  channels: Array<Pick<Channel, 'id'|'temperature'|'current'|'voltage'|'output'> & {setpoint:number|null}>;
+  channels: Array<Pick<Channel, 'id'|'temperature'|'temperature_from_resistance'|'current'|'voltage'|'output'> & {setpoint:number|null}>;
 }

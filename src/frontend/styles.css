@@ -93,6 +93,7 @@ body{background:#f3f1e9}
 .qchip-tec .device-connection-row .settings-field{margin:0}
 .qchip-tec .device-connection-row .button{height:44px;white-space:nowrap}
 .qchip-tec .device-connection-row select{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--paper);color:var(--ink);font:inherit}
+.qchip-tec .settings-workspace[data-section=about] .settings-layout,
 .qchip-tec .settings-workspace[data-section=device] .settings-layout{flex-basis:450px}
 .qchip-tec .device-connection-row label{font-size:13px}
 .qchip-tec .device-information{border-top:1px solid var(--line);padding-top:18px;margin:24px 0 0;font-size:13px}

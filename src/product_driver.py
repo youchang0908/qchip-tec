@@ -1,4 +1,5 @@
 """Same fenced SCPI transactions, with per-connect read-only channel discovery."""
+import math
 import re
 import threading
 import time
@@ -10,8 +11,22 @@ from device_discovery import discover, BAUD_RATES
 class ProductArroyo(ArroyoLocal):
     def read_channel(self,channel,full=False):
         reading=super().read_channel(channel,full=full)
-        # Immediately after the existing complete query group; no new query.
+        # Preserve the completion time of the T/R/I/V group for raw logs.
         reading['read_complete_monotonic_ns']=time.monotonic_ns()
+        if self.is_5240 and self.resistance_reading_mode:
+            now = time.monotonic()
+            if now >= self.constants_due:
+                self.thermistor_constants = self._read_thermistor_constants()
+                self.constants_due = now + (2 if self.thermistor_constants else 30)
+            temperature = self._resistance_temperature(reading['resistance'])
+            # The 5240 returns T to 0.01 °C. Gross disagreement between the
+            # two consecutive reads can indicate a sensor change or stale calibration.
+            if temperature is not None and abs(temperature - reading['temperature']) <= 0.1:
+                reading['instrument_temperature'] = reading['temperature']
+                reading['temperature'] = round(temperature, 3)
+                reading['temperature_from_resistance'] = True
+        elif self.is_5240:
+            self.constants_due = 0
         return reading
 
     def __init__(self, baud_rate=38400):
@@ -19,9 +34,48 @@ class ProductArroyo(ArroyoLocal):
         self.baud_rate = baud_rate
         self.channel_ids = []
         self.writable_channels = frozenset()
+        self.is_5240 = False
+        self.resistance_reading_mode = True
+        self.thermistor_constants = None
+        self.constants_due = 0
+
+    def _read_thermistor_constants(self):
+        # Arroyo Computer Interfacing Manual, TEC:CONST? (pp. 70–71).
+        # These are the currently active sensor coefficients, in SCPI units.
+        try:
+            a, b, c = map(float, self.query('TEC:CONST?').split(','))
+        except Exception:
+            # Optional calibration read (including VISA errors). Acquisition
+            # keeps the native TEC:T? and retries the calibration later.
+            return None
+        if all(math.isfinite(x) and abs(x) <= 9.9999 for x in (a, b, c)):
+            return a * 1e-3, b * 1e-4, c * 1e-7
+        return None
+
+    def _resistance_temperature(self, kohm):
+        if self.thermistor_constants is None or kohm is None or not math.isfinite(kohm) or kohm <= 0:
+            return None
+        a, b, c = self.thermistor_constants
+        log_ohms = math.log(kohm * 1000)
+        inverse_kelvin = a + b * log_ohms + c * log_ohms**3
+        if inverse_kelvin > 0 and b + 3 * c * log_ohms**2 > 0:
+            return 1 / inverse_kelvin - 273.15
+        return None
+
+    def scalar(self, command):
+        if command == 'TEC:R?' and self.is_5240 and self.resistance_reading_mode:
+            # A missing/invalid resistance value can still accompany a valid T.
+            # Transport failures remain acquisition failures.
+            reply = self.query(command)
+            try:
+                value = float(reply)
+            except ValueError:
+                return None
+            return value if math.isfinite(value) else None
+        return super().scalar(command)
 
     def query(self, command):
-        if command not in QUERIES and command != 'EQUIPment?':
+        if command not in QUERIES and command not in ('EQUIPment?', 'TEC:CONST?'):
             raise ReadOnlyViolation('Only exact whitelisted queries are allowed')
         self._owned()
         self.query_count += 1
@@ -51,9 +105,13 @@ class ProductArroyo(ArroyoLocal):
         self.channel_ids = []
         self.writable_channels = frozenset()
         self.initial_channel = None
+        self.is_5240 = False
+        self.thermistor_constants = None
+        self.constants_due = 0
         try:
             self._open_transport(resource)
             metadata = discover(self.query('*IDN?'), self.query('EQUIPment?'))
+            self.is_5240 = metadata['model'].split('-')[0] == 'Arroyo 5240'
             self.channel_ids = metadata['channel_ids']
             self.writable_channels = frozenset(self.channel_ids)
             if metadata['channel_count'] > 1:
@@ -104,6 +162,9 @@ class FakeProductArroyo(ProductArroyo):
             if command == 'EQUIPment?':
                 self.fake.queries.append(command)
                 return '7154-04-08' if channel_count == 4 else '5240'
+            if channel_count == 1 and command in ('TEC:T?', 'TEC:R?'):
+                value = float(original_query(command))
+                return format(value, '.2f' if command == 'TEC:T?' else '.3f')
             return original_query(command)
         self.fake.query = query
 

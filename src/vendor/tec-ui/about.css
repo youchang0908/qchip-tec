@@ -1,0 +1,42 @@
+.qchip-tec .tec-about {
+  min-width: 0;
+  color: var(--ink);
+  font: 14px/1.65 var(--sans);
+}
+.qchip-tec .tec-about-motto {
+  margin: 0 0 10px;
+  color: var(--green);
+  font-size: 20px;
+  font-weight: 700;
+}
+.qchip-tec .tec-about-intro { margin: 0; }
+.qchip-tec .tec-about-credits {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 16px;
+  margin: 18px 0;
+}
+.qchip-tec .tec-about-credits dt { color: var(--muted); font-weight: 600; }
+.qchip-tec .tec-about-credits dd { margin: 0; overflow-wrap: anywhere; }
+.qchip-tec .tec-about-credits a { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.qchip-tec .tec-about-install { margin: 0 0 5px; font-weight: 600; }
+.qchip-tec .tec-about-command {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+  font: 13px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.qchip-tec .tec-about-version {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.qchip-tec .tec-about-version strong { color: var(--ink); font-family: var(--mono); }
+.qchip-tec .tec-about .native-updates { margin-top: 8px; }

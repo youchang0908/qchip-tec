@@ -132,14 +132,22 @@ class LocalLogTests(unittest.TestCase):
                 worker=threading.Thread(target=model.run);worker.start()
                 model.set_connection(True);wait(lambda:model.connected and model.seq>=3)
                 try:
+                    accepted_before_failure=model.daily_log.store.status()['accepted']
                     if failure=='sqlite':model.daily_log.store._fail(sqlite3.OperationalError('FIXTURE_SQL_FAILURE'))
                     elif failure=='csv':model.daily_log.mirror.error='FIXTURE_CSV_FAILURE'
                     else:model.daily_log.store.error='QUEUE_FULL: FIXTURE_ADMISSION_FAILURE'
                     initial=model.seq
                     wait(lambda:model.seq>=initial+4)
                     self.assertTrue(model.connected)
-                    self.assertFalse(model.daily_log.snapshot()['active'])
-                    self.assertIsNotNone(model.daily_log.snapshot()['error'])
+                    logging=model.daily_log.snapshot()
+                    if failure=='csv':
+                        self.assertTrue(logging['active'])
+                        self.assertIsNone(logging['error'])
+                        self.assertEqual(model.daily_log.state([1])['csv_mirror']['error'],'FIXTURE_CSV_FAILURE')
+                        wait(lambda:model.daily_log.store.status()['committed']>accepted_before_failure)
+                    else:
+                        self.assertFalse(logging['active'])
+                        self.assertIsNotNone(logging['error'])
                     self.assertEqual(model.driver.parameter_write_attempts,0)
                     # Same production executor remains available; only an isolated fake is written.
                     result=model.command(dict(id='fake-after-log-fault',channel=1,type='setpoint',params=dict(mode='T',value=20.01),expires_at=time.time()+5))
@@ -158,16 +166,17 @@ class LocalLogTests(unittest.TestCase):
             broken=LocalLog(dbroot,folder/'csv','raw','simulation')
             self.assertFalse(broken.configure(True));self.assertEqual(path.read_bytes(),original)
             broken.close()
-            other=LocalLog(folder/'otherdb',folder/'csv','raw','simulation');other.configure(True)
-            other.begin_session('new-session',[1])
             stamp=time.time();oldfile=folder/'csv'/('raw_'+datetime.fromtimestamp(stamp,timezone(timedelta(hours=8))).strftime('%Y%m%d')+'.csv')
             oldfile.parent.mkdir(exist_ok=True)
             oldfile.write_bytes(b'CH1_time,CH1_T_C\n12:00:00,20\n')
             content=oldfile.read_bytes()
+            other=LocalLog(folder/'otherdb',folder/'csv','raw','simulation');other.configure(True)
+            other.begin_session('new-session',[1])
             reading=dict(id=1,sampled_at=stamp,read_complete_monotonic_ns=1,temperature=20)
             other.observe(reading)
             wait(lambda:other.mirror.error)
-            self.assertFalse(other.snapshot()['active']);self.assertEqual(oldfile.read_bytes(),content)
+            self.assertTrue(other.snapshot()['active']);self.assertEqual(oldfile.read_bytes(),content)
+            other.store.flush();self.assertEqual(other.store.bounds()['records'],1)
             other.close()
             # Remove only this test fixture, then explicitly recover committed rows.
             oldfile.unlink()

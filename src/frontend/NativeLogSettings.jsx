@@ -34,11 +34,13 @@ export function NativeLogSettings({transport,compact=false,onBusyChange,draft,on
     <div className="settings-field"><label htmlFor={`native-log-directory-${compact}`}><Folder size={16}/>CSV 日志目录</label><input id={`native-log-directory-${compact}`} value={directory} onChange={e=>{dirty.current=true;setDirectory(e.target.value);onDraftChange?.({...draftRef.current,directory:e.target.value});}} disabled={compact||!state||busy||log?.active} spellCheck="false"/></div>
     <div className="settings-field"><label htmlFor={`native-log-prefix-${compact}`}><FileText size={16}/>文件名前缀</label><input id={`native-log-prefix-${compact}`} value={prefix} onChange={e=>{dirty.current=true;setPrefix(e.target.value);onDraftChange?.({...draftRef.current,prefix:e.target.value});}} disabled={compact||!state||busy||log?.active} maxLength={80} spellCheck="false"/></div>
     <p className="native-log-note">{log?.active?'关闭日志后可更换保存位置。':'更换位置会补写数据库中已提交的记录，原文件保留。'}</p>
+    {mirror?.last_backup&&<p className="native-log-note">最近备份的 CSV（日志目录内） <code>{mirror.last_backup}</code></p>}
     {message&&<p className="native-log-note" role="status">{message}</p>}
   </>;
   return <section className={`native-log-storage ${compact?'is-compact':''}`} aria-label="本地日志存储">
-    <div className="native-log-summary"><strong>{log?.error?'日志故障':log?.active?'正在记录':'日志已关闭'}</strong><span>已保存 {(mirror?.mirrored??0).toLocaleString()} 条{mirror?.pending?` · CSV 待补 ${mirror.pending.toLocaleString()} 条`:''}{log?.pending?` · 待提交 ${log.pending} 条`:''}</span></div>
+    <div className="native-log-summary"><strong>{log?.error?'日志故障':log?.active?'正在记录':'日志已关闭'}</strong><span>数据库已存 {(state?.bounds?.records??0).toLocaleString()} 条{mirror?.pending?` · CSV 待补 ${mirror.pending.toLocaleString()} 条`:''}{log?.pending?` · 待提交 ${log.pending} 条`:''}</span></div>
     {compact?<details><summary>日志保存设置</summary><div className="native-log-fields">{content}</div></details>:content}
-    {(error||log?.error||mirror?.error)&&<p className="field-error" role="alert">{error||log?.error||mirror?.error}</p>}
+    {(error||log?.error)&&<p className="field-error" role="alert">{error||log?.error}</p>}
+    {mirror?.error&&<p className="field-error" role="alert">CSV 补写暂停。{mirror.error}</p>}
   </section>;
 }

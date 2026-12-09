@@ -14,7 +14,7 @@ def commit(model,ui,body):
     # Lock order matches normal configure; no instrument request is submitted.
     with model.sampling_lock,model.lock,ui.lock:
         proposed=dict(body['settings'])
-        for k in ('overclock_enabled','overclock_channel','overclock_target','update_interval_ms','baud_rate','log_enabled','device_name'):
+        for k in ('overclock_enabled','overclock_channel','overclock_target','update_interval_ms','baud_rate','log_enabled','device_name','resistance_reading_mode'):
             proposed.setdefault(k,model.settings[k])
         settings=model.validate_settings(proposed)
         if model.connection_state in ('connecting','disconnecting') and any(settings[k]!=model.settings[k] for k in ('device_port','baud_rate')):

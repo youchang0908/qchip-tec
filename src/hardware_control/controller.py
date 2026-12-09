@@ -14,6 +14,7 @@ import time
 import uuid
 
 from arroyo_local import CommandRejected
+from hardware_readonly.source import project_channel
 
 
 class Denied(CommandRejected):
@@ -152,7 +153,7 @@ class RemoteController:
     def _finish(self,ticket,status,code,channel=None):
         result = {'id':ticket['intent']['id'],'boot_id':self.boot_id,'status':status,'code':code}
         if status=='confirmed':
-            result['channel'] = {k:copy.deepcopy(channel.get(k)) for k in CHANNEL_FIELDS}
+            result['channel'] = project_channel(channel, CHANNEL_FIELDS)
         ticket['receipt'] = result
         ticket['done'].set()
         return copy.deepcopy(result)
@@ -438,9 +439,9 @@ class RemoteController:
             raw=self.model.snapshot(after)
             frame={k:raw.get(k) for k in ('stream','seq','simulation','server_time','last_sample_at',
                 'connection_state','overview_hz','channel_sample_hz','rate_status')}
-            frame['channels']=[{k:copy.deepcopy(c.get(k)) for k in CHANNEL_FIELDS} for c in raw['channels']]
+            frame['channels']=[project_channel(c, CHANNEL_FIELDS) for c in raw['channels']]
             frame['samples']=[{**{k:copy.deepcopy(s[k]) for k in ('seq','t','sampled_channels')},
-                'channels':[{k:copy.deepcopy(c.get(k)) for k in SAMPLE_CHANNEL_FIELDS} for c in s['channels']]}
+                'channels':[project_channel(c, SAMPLE_CHANNEL_FIELDS) for c in s['channels']]}
                 for s in raw['samples'] if s['t']>=raw['server_time']-120][-4800:]
             frame['control']=self.get_control(ctx)
             frame['capabilities']=self.get_capabilities(ctx)

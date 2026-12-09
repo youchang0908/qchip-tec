@@ -86,7 +86,8 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):migrate(native,history,csv,dest,True,host='a'*64)
 
     def test_update_stage_inside_data_preserves_data_and_log(self):
-        from test_updates_v1 import fixture,sha
+        from test_updates_v1 import PREVIOUS_VERSION,fixture,sha
+        from unittest.mock import patch
         from updates import extract_verified
         from update_helper import apply
         target=self.root/'installed';target.mkdir();(target/'Qchip TEC.exe').write_bytes(b'old program')
@@ -95,7 +96,8 @@ class PortableTests(unittest.TestCase):
         cache=target/'data/updates';cache.mkdir();archive,manifest=fixture(cache)
         extract_verified(archive,cache/'program',manifest)
         plan=dict(schema=1,target=str(target),staged=str(cache/'program'),manifest=manifest,old_sha256=sha(b'old program'),pids=[],restart_args=['--device','simulation','--port','28774','--data-dir',str(self.root/'profile')])
-        self.assertTrue(apply(plan,wait=lambda *_:None))
+        with patch('update_helper.PRODUCT_VERSION',PREVIOUS_VERSION):
+            self.assertTrue(apply(plan,wait=lambda *_:None))
         self.assertEqual((target/'data/FAKE-setting.json').read_bytes(),b'unchanged settings')
         self.assertEqual((target/'log/FAKE.csv').read_bytes(),b'unchanged log')
 

@@ -19,4 +19,4 @@ export declare function SamplingFooter(props:{state:{connected:boolean;channels:
 export declare function Status(props:{on:boolean|null;current?:number|null;disconnected?:boolean;last?:boolean}):ReactNode;
 export declare function Metric(props:{label:string;value:string;suffix?:string}):ReactNode;
 export declare function PowerMetric(props:{current:number|null;voltage:number|null;detail?:boolean}):ReactNode;
-export declare function Spark(props:{samples:Sample[];channel:number;acquisitionPaused?:boolean;overclockChannel?:number|null}):ReactNode;
+export declare function Spark(props:{samples:Sample[];channel:number;fromResistance?:boolean;acquisitionPaused?:boolean;overclockChannel?:number|null}):ReactNode;

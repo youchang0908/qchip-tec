@@ -22,7 +22,7 @@ def main():
                 req=urllib.request.Request(url+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
                 with opener.open(req,timeout=3) as r:return json.load(r)
             try:
-                for _ in range(100):
+                for _ in range(300):
                     try:session=request('/api/session');break
                     except (urllib.error.URLError,TimeoutError):
                         if process.poll() is not None:raise RuntimeError('Fake EXE exited during startup')
@@ -34,10 +34,12 @@ def main():
                     state=request('/api/snapshot')
                     if state.get('connected') and state.get('seq',0)>count*3:break
                     time.sleep(.1)
-                assert state['simulation'] and state['channel_count']==count and state['parameter_write_attempts']==0
+                assert state['simulation'] and state['connected'] and state['channel_count']==count and state['seq']>count*3 and state['parameter_write_attempts']==0
                 request('/api/local-log/enabled',{'enabled':True})
-                time.sleep(.8)
-                log=request('/api/local-log/state')
+                for _ in range(100):
+                    log=request('/api/local-log/state')
+                    if log['logging']['committed']>0:break
+                    time.sleep(.1)
                 assert log['logging']['active'] and log['logging']['committed']>0
                 request('/api/local-log/enabled',{'enabled':False})
                 caps=request('/api/capabilities');assert caps['version']==PRODUCT_VERSION

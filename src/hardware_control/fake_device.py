@@ -78,6 +78,8 @@ class FakeInstrument:
         temp = c['temperature'] + .0003*math.sin(now*2 + self.channel)
         current = (c['setpoints']['ITE'] if c['mode']=='ITE' else max(-1., min(1., (target-temp)*.3))) if c['output'] else 0.
         values = {'*IDN?':'Arroyo Instruments,7154-04-08,SIMULATION,1.0',
+            # The fake thermistor below uses the beta model at 10 kOhm / 25 °C.
+            'TEC:CONST?': '{:.7f},{:.7f},0'.format(1000 * (1/298.15 - math.log(10000)/3950), 10000/3950),
             'TEC:CHAN?':self.channel, 'TEC:MODE?':c['mode'], 'TEC:OUTput?':int(c['output']),
             'TEC:PID?':','.join(str(v+self.pid_delta) for v in c['pid']), 'TEC:SENsor?':1,
             'TEC:T?':temp, 'TEC:R?':10*math.exp(3950*(1/(temp+273.15)-1/298.15)),

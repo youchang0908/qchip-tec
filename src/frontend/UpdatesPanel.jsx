@@ -30,7 +30,6 @@ export function UpdatesPanel({transport}){
   };
   const working=['checking','downloading','installing'].includes(state?.state);
   return <section className="native-updates" aria-label="软件更新">
-    <p>Qchip TEC <strong>{state?.current??__QCHIP_DESKTOP_VERSION__}</strong></p>
     <button type="button" className="button secondary" disabled={!state||working} onClick={()=>action('check')}><RefreshCw size={16}/>检查更新</button>
     {state?.state==='available'&&<button type="button" className="button primary" onClick={()=>action('download')}><Download size={16}/>下载更新</button>}
     {state?.state==='ready'&&<button ref={installButton} type="button" className="button primary" disabled={!state.can_install} onClick={()=>setConfirmOpen(true)}>更新并重启</button>}

@@ -7,6 +7,7 @@ from profile_paths import configure
 from product_model import ProductModel
 from hardware_control.http import make_server
 from updates import Updates,ARCHIVE
+from version import PRODUCT_VERSION
 from test_settings_ui import CDP
 from urllib.parse import urlsplit
 
@@ -27,18 +28,21 @@ class TracingCDP(CDP):
             return value.get('result',{})
 
 def main():
-    output=ROOT/'artifacts-1.0.1/ui-evidence';output.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='ui-',dir=ROOT/'artifacts-1.0.1') as temp:
+    major,minor,patch=map(int,PRODUCT_VERSION.split('.'))
+    next_version=f'{major}.{minor}.{patch+1}'
+    tag='v'+next_version
+    output=ROOT/f'artifacts-{PRODUCT_VERSION}'/'ui-evidence';output.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='ui-',dir=output.parent) as temp:
         folder=Path(temp);storage=configure(folder/'data',host='f'*64)
         model=ProductModel(storage.csv,storage.native/'.runtime/settings.json',simulation=True,local_log_root=storage.history)
         server=make_server(28777,sim=model,data_dir=storage.native,device='simulation')
-        records={'Qchip TEC.exe':b'FAKE UPDATE BYTES NEVER EXECUTE','version.json':b'{"product":"QchipTEC","version":"1.0.2"}','LICENSE.txt':b'FAKE license','THIRD_PARTY_NOTICES.txt':b'FAKE notices'}
+        records={'Qchip TEC.exe':b'FAKE UPDATE BYTES NEVER EXECUTE','version.json':json.dumps(dict(product='QchipTEC',version=next_version)).encode(),'LICENSE.txt':b'FAKE license','THIRD_PARTY_NOTICES.txt':b'FAKE notices'}
         release=folder/'release';release.mkdir();archive=release/ARCHIVE
         with zipfile.ZipFile(archive,'w') as z:
             for name,data in records.items():z.writestr(name,data)
         digest=lambda data:hashlib.sha256(data).hexdigest()
-        manifest=dict(schema=1,product='QchipTEC',version='1.0.2',platform='windows-x64',archive=dict(name=ARCHIVE,bytes=archive.stat().st_size,sha256=digest(archive.read_bytes())),files=[dict(path=n,bytes=len(b),sha256=digest(b)) for n,b in records.items()])
-        latest=dict(tag_name='v1.0.2',assets=[dict(name=n,state='uploaded',size=archive.stat().st_size,browser_download_url='https://github.com/youchang0908/qchip-tec/releases/download/v1.0.2/'+n) for n in ('update.json',ARCHIVE)])
+        manifest=dict(schema=1,product='QchipTEC',version=next_version,platform='windows-x64',archive=dict(name=ARCHIVE,bytes=archive.stat().st_size,sha256=digest(archive.read_bytes())),files=[dict(path=n,bytes=len(b),sha256=digest(b)) for n,b in records.items()])
+        latest=dict(tag_name=tag,assets=[dict(name=n,state='uploaded',size=archive.stat().st_size,browser_download_url=f'https://github.com/youchang0908/qchip-tec/releases/download/{tag}/{n}') for n in ('update.json',ARCHIVE)])
         def fetch(url,limit,destination=None):
             if url.endswith('/latest'):return json.dumps(latest).encode()
             if url.endswith('/update.json'):return json.dumps(manifest).encode()
@@ -77,7 +81,7 @@ def main():
                 return 'Array.from(document.querySelector(".settings-dialog").querySelectorAll("button")).some(b=>b.textContent.trim()==='+json.dumps(text)+'&&!b.disabled)'
             def screenshot(name):
                 image=cdp.call('Page.captureScreenshot',{'format':'png'})['data'];(output/name).write_bytes(base64.b64decode(image))
-            click('版本与更新');cdp.until(button_enabled('检查更新'))
+            click('关于');cdp.until(button_enabled('检查更新'))
             checks=cdp.requests
             assert any(r['path']=='/api/session' and not r['hasToken'] for r in checks)
             assert any(r['path']=='/api/updates/state' and r['hasToken'] for r in checks)
@@ -105,7 +109,7 @@ def main():
             for _ in range(50):
                 if installs:break
                 time.sleep(.1)
-            assert installs==['1.0.2']
+            assert installs==[next_version]
             assert api('/api/snapshot')['seq']>before and api('/api/local-log/state')['logging']['active']
             # Calendar consumption: the picker must not query until Apply.
             cdp.call('Emulation.setDeviceMetricsOverride',{'width':1360,'height':1000,'deviceScaleFactor':1,'mobile':False})
@@ -127,7 +131,8 @@ def main():
             time.sleep(.25)
             cdp.js('1');assert queries()==query_count
             snapshot=api('/api/snapshot');assert snapshot['parameter_write_attempts']==0 and snapshot['simulation']
-            result=dict(product='1.0.1',shared_ui='1.4.3',actual_settings_page=True,authenticated_state_get=True,session_without_empty_token=True,check_download_while_sampling_and_logging=True,confirm_text_exact=True,cancel_no_install=True,escape_no_install=True,cancel_focus_and_restore=True,confirm_requests_install_once=True,installer_stub_only=True,calendar_consumed=True,calendar_cancel_no_query=True,real_parameter_writes=0,samples=snapshot['seq'])
+            shared_version=json.loads((ROOT/'src/vendor/tec-ui/package.json').read_text())['version']
+            result=dict(product=PRODUCT_VERSION,shared_ui=shared_version,actual_settings_page=True,authenticated_state_get=True,session_without_empty_token=True,check_download_while_sampling_and_logging=True,confirm_text_exact=True,cancel_no_install=True,escape_no_install=True,cancel_focus_and_restore=True,confirm_requests_install_once=True,installer_stub_only=True,calendar_consumed=True,calendar_cancel_no_query=True,real_parameter_writes=0,samples=snapshot['seq'])
             (output/'settings-updates-calendar.json').write_text(json.dumps(result,indent=2),encoding='utf-8');print(json.dumps(result))
         finally:
             if cdp:

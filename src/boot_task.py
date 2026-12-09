@@ -111,6 +111,7 @@ public static class QchipBatchLogon {
         if (!([QchipBatchLogon]::LogonUser($account,$domain,$passwordPtr,4,0,[ref]$token))) {
             $winError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
             $f.DeleteTask($name,0)
+            if ($winError -eq 1385) { exit 1385 }
             throw "Task Scheduler batch logon unavailable (Windows error $winError)."
         }
     } finally {
@@ -139,6 +140,8 @@ def run_task_script(action, exe, profile):
              " -Verb RunAs -PassThru -Wait; exit $p.ExitCode } catch { exit 1 }")
     result = subprocess.run([cmd[0], '-NoProfile', '-NonInteractive', '-Command', outer],
                             creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode == 1385:
+        raise RuntimeError('Windows 策略阻止此账户作为批处理作业登录（1385）。请让管理员核对本机或域的“作为批处理作业登录”和“拒绝作为批处理作业登录”权限，然后重新开启开机自恢复。')
     if result.returncode:
         raise RuntimeError('Windows 未完成设置。请确认管理员授权，并使用当前 Windows 账户的密码（非 PIN）。')
 

@@ -15,6 +15,7 @@ $createdUser = $false
 $registeredTask = $null
 $cleanupTaskName = $null
 $testSid = $null
+$batchRightGranted = $false
 
 function Invoke-ProductTaskScript([string]$action) {
     $program = (& python -c "import sys;sys.path.insert(0,'src');from boot_task import task_script;print(task_script(*sys.argv[1:]))" $action $sample $probeProfile $runAs | Out-String)
@@ -37,6 +38,55 @@ try {
     if ((Get-LocalGroupMember -SID 'S-1-5-32-545').SID.Value -notcontains $testSid) {
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $userObject
     }
+    # The hosted image does not grant batch logon to newly created Users.
+    # Provision only the disposable fixture SID; never replace a rights list
+    # or change the regular Users group / any existing account.
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class FixtureBatchLogonRight {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Attributes {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public int Flags;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Name { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [DllImport("advapi32.dll")]
+    static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attrs, uint access, out IntPtr policy);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, ref Name name, uint count);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, byte allRights, ref Name name, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+    [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+    static void Check(uint status) {
+        if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+    }
+    public static void Set(SecurityIdentifier sid, bool enable) {
+        var attrs = new Attributes { Length = Marshal.SizeOf(typeof(Attributes)) };
+        IntPtr policy;
+        Check(LsaOpenPolicy(IntPtr.Zero, ref attrs, 0x810, out policy)); // LOOKUP_NAMES | CREATE_ACCOUNT
+        try {
+            byte[] bytes = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bytes, 0);
+            const string right = "SeBatchLogonRight";
+            var name = new Name { Length = (ushort)(right.Length * 2),
+                MaximumLength = (ushort)((right.Length + 1) * 2), Buffer = Marshal.StringToHGlobalUni(right) };
+            try {
+                Check(enable ? LsaAddAccountRights(policy, bytes, ref name, 1)
+                             : LsaRemoveAccountRights(policy, bytes, 0, ref name, 1));
+            } finally { Marshal.FreeHGlobal(name.Buffer); }
+        } finally { LsaClose(policy); }
+    }
+}
+'@
+    [FixtureBatchLogonRight]::Set($userObject.SID,$true)
+    $batchRightGranted = $true
     $script:fixtureCredential = [System.Management.Automation.PSCredential]::new($runAs,$password)
     if ((Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value -contains $testSid) {
         throw 'Test account must be a standard user.'
@@ -124,6 +174,10 @@ public static class Probe {
             Unregister-ScheduledTask -InputObject $entry -Confirm:$false
         }
     }
-    if ($createdUser) { Remove-LocalUser -Name $testUser }
+    try {
+        if ($batchRightGranted) { [FixtureBatchLogonRight]::Set($userObject.SID,$false) }
+    } finally {
+        if ($createdUser) { Remove-LocalUser -Name $testUser }
+    }
     if (Test-Path -LiteralPath $caseDir) { Remove-Item -LiteralPath $caseDir -Recurse -Force }
 }

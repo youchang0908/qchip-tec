@@ -63,6 +63,7 @@ export function StartupSetting({transport}) {
         disabled={!status || busy || status.pending || Boolean(error)} onChange={change}/>
     </div>
     <p className="field-hint">Windows 开机后即可在后台采集，无需登录。更改此项需要 Windows 授权。</p>
+    {status?.enabled && status.registered && !status.pending && <p className="field-hint" role="status">已生效</p>}
     {status?.enabled && !status.registered && !status.pending && <div className="startup-permission">
       <span role="status">待 Windows 授权</span>
       <button type="button" className="button secondary" disabled={busy} onClick={() => change(true)}>完成授权</button>
